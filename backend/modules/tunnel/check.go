@@ -1,0 +1,168 @@
+package tunnel
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const probePrefix = "Bearer cp-probe-"
+
+// A probe is single-use and bound to one exact request. The real key stays
+// on this machine and is still checked by the regular public API middleware.
+type probe struct {
+	method, path, key string
+	body              []byte
+}
+
+func (m *Manager) probeGateway(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if strings.HasPrefix(auth, probePrefix) {
+			value, ok := m.probes.LoadAndDelete(auth)
+			if !ok {
+				http.Error(w, "Expired probe", 401)
+				return
+			}
+			p := value.(probe)
+			body, err := io.ReadAll(io.LimitReader(r.Body, int64(len(p.body)+1)))
+			if err != nil || r.Method != p.method || r.URL.RequestURI() != p.path || !bytes.Equal(body, p.body) {
+				http.Error(w, "Invalid probe", 401)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.Header.Set("Authorization", "Bearer "+p.key)
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type checkRequest struct{ Mode, URL, Kind, Model string }
+type checkResult struct {
+	Message string   `json:"message"`
+	Models  []string `json:"models,omitempty"`
+}
+
+func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error) {
+	var result checkResult
+	m.mu.Lock()
+	base := m.url
+	ready := m.state == "online" && q.Mode == m.mode && q.URL == base
+	m.mu.Unlock()
+	if !ready || !strings.HasPrefix(base, "https://") || !hostnamePattern.MatchString(strings.TrimPrefix(base, "https://")) {
+		return result, errors.New("Reconnect the selected tunnel before testing.")
+	}
+	p := probe{method: "GET", path: "/v1/models"}
+	stream := q.Kind == "sse"
+	switch q.Kind {
+	case "models":
+	case "chat", "sse":
+		if stream && q.Mode == Quick {
+			return result, errors.New("Quick Tunnels do not support SSE.")
+		}
+		if strings.TrimSpace(q.Model) == "" || len(q.Model) > 256 {
+			return result, errors.New("Select a model first.")
+		}
+		p.method, p.path = "POST", "/v1/chat/completions"
+		p.body, _ = json.Marshal(map[string]any{"model": q.Model, "stream": stream, "messages": []map[string]string{{"role": "user", "content": "Reply only with PONG"}}})
+	default:
+		return result, errors.New("Unknown test.")
+	}
+	p.key = readKey(filepath.Join(m.dir, "code-proxy.key"))
+	if p.key == "" || strings.ContainsAny(p.key, " \r\n\t") {
+		return result, errors.New("Save a Code Proxy API key in ~/.config/api-keys/code-proxy.key first.")
+	}
+	req, err := http.NewRequestWithContext(ctx, p.method, base+p.path, bytes.NewReader(p.body))
+	if err != nil {
+		return result, errors.New("Invalid tunnel address.")
+	}
+	auth := probePrefix + rand.Text()
+	m.probes.Store(auth, p)
+	defer m.probes.Delete(auth)
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("ngrok-skip-browser-warning", "1")
+	if p.method == "POST" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return result, errors.New("HTTPS request failed. Check DNS, TLS and connector status.")
+	}
+	defer resp.Body.Close()
+	if _, unused := m.probes.Load(auth); unused {
+		return result, fmt.Errorf("HTTP %d · Request did not reach this gateway. Check the route and access rules.", resp.StatusCode)
+	}
+	if resp.StatusCode == 401 {
+		return result, errors.New("API key rejected. Check code-proxy.key against API Keys.")
+	}
+	if resp.StatusCode != 200 {
+		return result, fmt.Errorf("HTTP %d · Check the provider and model.", resp.StatusCode)
+	}
+	return readCheck(q.Kind, resp)
+}
+
+func readCheck(kind string, resp *http.Response) (checkResult, error) {
+	var result checkResult
+	body := io.LimitReader(resp.Body, 4<<20)
+	if kind == "models" {
+		var list struct{ Data []struct{ ID string } }
+		if json.NewDecoder(body).Decode(&list) != nil || list.Data == nil {
+			return result, errors.New("Invalid model list.")
+		}
+		for _, item := range list.Data {
+			if item.ID != "" {
+				result.Models = append(result.Models, item.ID)
+			}
+		}
+		result.Message = fmt.Sprintf("HTTPS and API key verified · %d models", len(result.Models))
+		return result, nil
+	}
+	type reply struct {
+		Choices []struct{ Message, Delta struct{ Content string } }
+	}
+	if kind == "chat" {
+		var msg reply
+		if json.NewDecoder(body).Decode(&msg) != nil || len(msg.Choices) == 0 || strings.TrimSpace(msg.Choices[0].Message.Content) != "PONG" {
+			return result, errors.New("Chat did not return PONG.")
+		}
+		result.Message = "Chat returned PONG"
+		return result, nil
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return result, errors.New("Expected an SSE response.")
+	}
+	scanner := bufio.NewScanner(body)
+	var answer strings.Builder
+	for scanner.Scan() {
+		line, ok := strings.CutPrefix(scanner.Text(), "data:")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(line) == "[DONE]" {
+			if strings.TrimSpace(answer.String()) == "PONG" {
+				result.Message = "SSE returned PONG and [DONE]"
+				return result, nil
+			}
+			break
+		}
+		var msg reply
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			break
+		}
+		if len(msg.Choices) > 0 {
+			answer.WriteString(msg.Choices[0].Delta.Content)
+		}
+	}
+	return result, errors.New("Incomplete SSE response. Expected PONG followed by [DONE].")
+}

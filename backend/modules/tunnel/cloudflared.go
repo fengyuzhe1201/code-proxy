@@ -29,8 +29,10 @@ type Settings interface {
 }
 
 type Manager struct {
+	probes              sync.Map
 	mu                  sync.Mutex
 	store               Settings
+	funnelPublic        bool
 	dir, binDir         string
 	mode, hostname      string
 	state, message, url string
@@ -42,7 +44,9 @@ type Manager struct {
 	retryAt             time.Time
 }
 
-func validMode(mode string) bool { return mode == Ngrok || mode == Quick || mode == Named }
+func validMode(mode string) bool {
+	return mode == Ngrok || mode == Quick || mode == Named || mode == Funnel
+}
 
 func NewManager(dataDir string, store Settings) *Manager {
 	home, _ := os.UserHomeDir()
@@ -52,7 +56,7 @@ func NewManager(dataDir string, store Settings) *Manager {
 			m.mode = mode
 		}
 		m.hostname = store.GetSetting("tunnel_hostname")
-		if store.GetSetting("tunnel_limited") == "true" && m.mode != Ngrok {
+		if store.GetSetting("tunnel_limited") == "true" && (m.mode == Quick || m.mode == Named) {
 			m.state = "rate_limited"
 			m.message = limitMessage
 		}
@@ -122,6 +126,8 @@ func (m *Manager) binary(mode string) (string, error) {
 	name := "cloudflared"
 	if mode == Ngrok {
 		name = "ngrok"
+	} else if mode == Funnel {
+		name = "tailscale"
 	}
 	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
@@ -129,18 +135,39 @@ func (m *Manager) binary(mode string) (string, error) {
 	if path, err := exec.LookPath(filepath.Join(m.binDir, name)); err == nil {
 		return path, nil
 	}
+	if mode == Funnel {
+		if path, err := exec.LookPath("/Applications/Tailscale.app/Contents/MacOS/Tailscale"); err == nil {
+			return path, nil
+		}
+	}
 	return "", fmt.Errorf("Install %s and add it to PATH.", name)
 }
 
+// Validate the new connector before stopping a working tunnel.
+func (m *Manager) prepare(mode string) (bin, token string, err error) {
+	bin, err = m.binary(mode)
+	if err != nil {
+		return "", "", err
+	}
+	token, _ = m.token(mode)
+	if tokenEnv(mode) != "" && token == "" {
+		return "", "", errors.New("Configure a token before starting.")
+	}
+	if mode == Funnel {
+		err = checkFunnel(bin)
+	}
+	return bin, token, err
+}
+
 func (m *Manager) startLocked() error {
-	bin, err := m.binary(m.mode)
+	bin, token, err := m.prepare(m.mode)
 	if err != nil {
 		return m.failLocked("error", err.Error())
 	}
-	token, _ := m.token(m.mode)
-	if m.mode != Quick && token == "" {
-		return m.failLocked("error", "Configure a token before starting.")
-	}
+	return m.launchLocked(bin, token)
+}
+
+func (m *Manager) launchLocked(bin, token string) error {
 	addr := "127.0.0.1:0"
 	if m.mode == Named {
 		addr = NamedOrigin
@@ -150,12 +177,17 @@ func (m *Manager) startLocked() error {
 		return m.failLocked("error", "Cannot bind the local API listener. Check the port.")
 	}
 	origin := "http://" + listener.Addr().String()
-	m.server = &http.Server{Handler: m.gateway, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	m.server = &http.Server{Handler: m.probeGateway(m.gateway), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	go m.server.Serve(listener)
 	var cmd *exec.Cmd
 	switch m.mode {
 	case Ngrok:
 		cmd = exec.Command(bin, "http", origin, "--inspect=false", "--log=stdout", "--log-format=json")
+	case Funnel:
+		// Foreground sessions are removed by tailscaled on disconnect. Never
+		// use --bg, reset, or off: those can modify another service's routes.
+		m.funnelPublic = false
+		cmd = exec.Command(bin, "funnel", "--https=443", origin)
 	case Quick:
 		cmd = exec.Command(bin, "tunnel", "--url", origin)
 	case Named:
@@ -170,11 +202,11 @@ func (m *Manager) startLocked() error {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	if m.mode == Ngrok {
-		cmd.Env = append(cmd.Env, "NGROK_AUTHTOKEN="+token)
+	if m.mode == Funnel {
+		cmd.Env = append(cmd.Env, "TAILSCALE_BE_CLI=1")
 	}
-	if m.mode == Named {
-		cmd.Env = append(cmd.Env, "TUNNEL_TOKEN="+token)
+	if env := tokenEnv(m.mode); env != "" {
+		cmd.Env = append(cmd.Env, env+"="+token)
 	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -218,6 +250,10 @@ func (m *Manager) startLocked() error {
 			return
 		}
 		m.cmd = nil
+		if m.mode == Funnel && m.state == "connecting" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
+			m.failLocked("error", "Funnel failed to start. Check tailscale status, HTTPS and Funnel permissions.")
+			return
+		}
 		m.stopLocked()
 		m.state = "retrying"
 		m.retryDelay = nextRetryDelay(m.retryDelay)
@@ -252,7 +288,9 @@ var ngrokError = regexp.MustCompile(`ERR_NGROK_[0-9]+`)
 
 func (m *Manager) lineLocked(line string) {
 	var url string
-	if m.mode == Ngrok {
+	if m.mode == Funnel {
+		url = m.funnelLineLocked(line)
+	} else if m.mode == Ngrok {
 		if code := ngrokError.FindString(line); code != "" {
 			m.failLocked("error", code+". Check your ngrok account and endpoint.")
 			return

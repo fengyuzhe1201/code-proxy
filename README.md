@@ -1,6 +1,6 @@
 # Code Proxy
 
-This community fork of [rodrigorodriguescosta/code-proxy](https://github.com/rodrigorodriguescosta/code-proxy) maintains Codex CLI compatibility and multi-provider tunnels. The upstream main branch last changed in March 2026 when this fork was created. See [upstream issue #1](https://github.com/rodrigorodriguescosta/code-proxy/issues/1).
+This community fork of [rodrigorodriguescosta/code-proxy](https://github.com/rodrigorodriguescosta/code-proxy) maintains Codex CLI compatibility and multi-provider tunnels, including Tailscale Funnel. The upstream main branch last changed in March 2026 when this fork was created. See [upstream issue #1](https://github.com/rodrigorodriguescosta/code-proxy/issues/1).
 
 Codex runs in read-only, ephemeral sessions. The provider reads visible models from `$CODEX_HOME/models_cache.json` (default `~/.codex`) and falls back to legacy IDs when unavailable. Use a full ID such as `cli-codex/gpt-6.3-astra` if listed. The CLI returns its final answer in a single SSE content chunk.
 
@@ -183,8 +183,13 @@ Install the connector on PATH, create a Code Proxy API key, and open **Tunnel** 
 | ngrok (default) | Install ngrok v3 and save your [Authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Uses the account’s assigned HTTPS endpoint. |
 | Cloudflare Quick | Install cloudflared. The temporary URL changes on each start. Quick Tunnels do not support SSE. |
 | Cloudflare Named | Install cloudflared. Create a dedicated remotely managed tunnel. Route the public hostname to **http://127.0.0.1:3457**, then enter the hostname and tunnel token. Avoid running another connector with the same token. |
+| Tailscale Funnel | Install [Tailscale](https://tailscale.com/docs/features/tailscale-funnel), sign in locally and enable MagicDNS, HTTPS and Funnel for your device. Leave port 443 free in Tailscale Serve. |
+
+Tailscale uses the local CLI session without a separate token. Code Proxy starts a foreground Funnel pointing to its loopback API listener. Stopping the connector ends only that session. Existing Serve and Funnel rules are never reset. Before switching, check `tailscale status` and `tailscale funnel status --json` if the page reports a conflict.
 
 The tunnel accepts authenticated `GET /v1/models` and `POST /v1/chat/completions` only. Keep the dashboard port private. Stop any standalone agent using the same endpoint before starting. Connector health does not verify DNS or routing.
+
+To run **Test connection**, save a Code Proxy API key in `~/.config/api-keys/code-proxy.key` (file mode 600, directory mode 700). The check fetches the model list through the selected HTTPS endpoint with a single-use token. The gateway validates the actual key locally. **Test chat** and **Test SSE** each send one model request and may consume quota. For an independent check, run the supplied curl example from another network.
 
 Credentials come from `NGROK_AUTHTOKEN` or `TUNNEL_TOKEN`, then private files in `~/.config/api-keys/` (`ngrok.key` and `cloudflare-tunnel.key`). Existing database tokens remain readable until replaced. The dashboard saves new tokens to files and never returns the values. Stop the relevant tunnel before replacing or removing its token.
 
@@ -261,7 +266,7 @@ Track requests, input/output token consumption, and estimated cost — broken do
 | **Account Usage** | Per-account consumption breakdown across all providers |
 | **Logs** | Full request history with model, tokens, cost, and duration |
 | **API Keys** | Create, toggle, and revoke access keys; set usage quotas |
-| **Tunnel** | Manage ngrok and Cloudflare Quick or Named tunnels |
+| **Tunnel** | Manage ngrok, Cloudflare Quick or Named, and Tailscale Funnel |
 | **Settings** | Default model, dashboard password, require API key toggle |
 | **Export / Import** | Export all configuration and accounts to JSON; restore on a new machine |
 

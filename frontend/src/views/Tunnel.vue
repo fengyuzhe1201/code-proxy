@@ -1,12 +1,15 @@
 <script setup>
+import CopySnippet from '../components/CopySnippet.vue'
+import TunnelGuide from '../components/TunnelGuide.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 
 defineProps({ theme: String })
 const modes = [
-  { id: 'ngrok', name: 'ngrok', note: 'Fixed dev domain', link: 'https://dashboard.ngrok.com/get-started/your-authtoken' },
-  { id: 'cloudflare-quick', name: 'Cloudflare Quick', note: 'Temporary URL · no token', },
-  { id: 'cloudflare-named', name: 'Cloudflare Named', note: 'Your own hostname', link: 'https://dash.cloudflare.com/' }
+  { id: 'ngrok', example: 'https://your-domain.ngrok-free.dev', name: 'ngrok', note: 'Fixed dev domain', link: 'https://dashboard.ngrok.com/get-started/your-authtoken' },
+  { id: 'cloudflare-quick', example: 'https://your-tunnel.trycloudflare.com', name: 'Cloudflare Quick', note: 'Temporary URL · no token' },
+  { id: 'cloudflare-named', example: 'https://api.example.com', name: 'Cloudflare Named', note: 'Your own hostname', link: 'https://dash.cloudflare.com/' },
+  { id: 'tailscale-funnel', example: 'https://device.tailnet.ts.net', name: 'Tailscale Funnel', note: 'Public HTTPS · ts.net' }
 ]
 const labels = { online: 'Connected', connecting: 'Connecting', stopped: 'Stopped', error: 'Failed', rate_limited: 'Rate limited', retrying: 'Reconnecting' }
 const current = ref(null)
@@ -17,16 +20,16 @@ const edit = ref(false)
 const busy = ref(false)
 const error = ref('')
 const offline = ref(false)
-const copied = ref(false)
 const mode = computed(() => selected.value.id)
 const source = computed(() => current.value?.tokens[mode.value])
 const active = computed(() => current.value?.running || current.value?.state === 'retrying')
 const same = computed(() => current.value?.mode === mode.value)
+const guideURL = computed(() => same.value && current.value?.state === 'online' ? current.value.url : '')
 const live = computed(() => modes.find(m => m.id === current.value?.mode))
 const named = computed(() => mode.value === 'cloudflare-named')
 const needsToken = computed(() => !!selected.value.link && !source.value)
 const installed = computed(() => current.value?.installed[mode.value])
-let timer, copyTimer, seq = 0
+let timer, seq = 0
 function choose(item) {
   selected.value = item
   token.value = ''
@@ -56,7 +59,6 @@ async function run(action) {
     current.value = await action()
     token.value = ''
     edit.value = false
-    copied.value = false
   } catch (e) { error.value = e.message }
   finally { busy.value = false; await refresh() }
 }
@@ -64,16 +66,8 @@ function start() { run(() => api.enableTunnel(mode.value, host.value.trim())) }
 function remove() {
   if (window.confirm('Delete the saved token for ' + selected.value.name + '?')) run(() => api.deleteTunnelToken(mode.value))
 }
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(current.value.url + '/v1')
-    copied.value = true
-    clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => { copied.value = false }, 1800)
-  } catch { error.value = 'Select and copy the URL manually.' }
-}
 onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })
-onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer) })
+onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
@@ -96,10 +90,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer) })
         <p v-if="current.state === 'connecting'" class="muted">Waiting for the connector to establish a session…</p>
         <div v-if="current.url && current.state === 'online'">
           <div class="muted mb-2">OpenAI Base URL</div>
-          <div class="flex gap-2 flex-wrap">
-            <code class="field flex-1 min-w-0 break-all select-all">{{ current.url }}/v1</code>
-            <button class="btn" @click="copy">{{ copied ? 'Copied' : 'Copy URL' }}</button>
-          </div>
+          <CopySnippet :key="current.url" :text="current.url + '/v1'" label="Copy URL" />
           <p class="muted mt-2">Use a Code Proxy API key in your client. The dashboard stays local.</p>
         </div>
         <p v-else-if="current.state === 'stopped'" class="muted">Choose a provider below to start a tunnel.</p>
@@ -107,14 +98,14 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer) })
 
       <section class="panel space-y-4">
         <h3 class="font-semibold text-base">Tunnel provider</h3>
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           <button v-for="item in modes" :key="item.id" class="choice" :aria-pressed="mode === item.id" :disabled="busy" @click="choose(item)">
             <span class="flex gap-2 items-center font-semibold"><i></i>{{ item.name }}</span>
             <span class="muted block mt-2">{{ item.note }}</span>
             <span v-if="item.id === 'ngrok'" class="text-xs text-blue-500">Default</span>
           </button>
         </div>
-        <p v-if="!installed" class="warn">Install {{ mode === 'ngrok' ? 'ngrok' : 'cloudflared' }} and ensure Code Proxy can find it on PATH.</p>
+        <p v-if="!installed" class="warn">Install the connector using the instructions below and make it available on PATH.</p>
         <p v-if="mode === 'cloudflare-quick'" class="muted">The URL changes on each start. Quick Tunnels do not support SSE. A Cloudflare 1015 response pauses retries until you start manually.</p>
         <div v-if="named" class="space-y-2">
           <label class="block" for="hostname">Public hostname</label>
@@ -145,6 +136,8 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer) })
           <span v-if="active" class="muted">Switching stops {{ live?.name }} first.</span>
         </div>
       </section>
+      <TunnelGuide class="panel" :key="mode + guideURL" :provider="selected" :url="guideURL"
+        :origin="current.origin" :installed="installed" :active="active" :same="same" />
       <p class="muted">Public access requires an API key. Only GET /v1/models and POST /v1/chat/completions are forwarded.</p>
     </template>
   </div>

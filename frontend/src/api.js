@@ -58,6 +58,7 @@ export const api = {
   listLogs: (limit = 50, offset = 0) => request(`/api/logs?limit=${limit}&offset=${offset}`),
 
   // Tunnel
+  testTunnel: (data, signal) => request('/api/tunnel/test', { method: 'POST', body: JSON.stringify(data), signal }),
   getTunnelStatus: () => request('/api/tunnel/status'),
   enableTunnel: (mode, hostname) => request('/api/tunnel/enable', { method: 'POST', body: JSON.stringify({ mode, hostname }) }),
   disableTunnel: () => request('/api/tunnel/disable', { method: 'POST' }),

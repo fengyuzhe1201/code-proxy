@@ -19,21 +19,35 @@ func (m *Manager) keyPath(mode string) string {
 	return filepath.Join(m.dir, "cloudflare-tunnel.key")
 }
 
-func (m *Manager) token(mode string) (string, string) {
-	if mode == Quick {
-		return "", ""
+func tokenEnv(mode string) string {
+	switch mode {
+	case Ngrok:
+		return "NGROK_AUTHTOKEN"
+	case Named:
+		return "TUNNEL_TOKEN"
+	default:
+		return ""
 	}
-	env := "NGROK_AUTHTOKEN"
-	if mode == Named {
-		env = "TUNNEL_TOKEN"
+}
+
+func readKey(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
+}
+
+func (m *Manager) token(mode string) (string, string) {
+	env := tokenEnv(mode)
+	if env == "" {
+		return "", ""
 	}
 	if value := strings.TrimSpace(os.Getenv(env)); value != "" {
 		return value, "environment"
 	}
-	if data, err := os.ReadFile(m.keyPath(mode)); err == nil {
-		if value := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff")); value != "" {
-			return value, "file"
-		}
+	if value := readKey(m.keyPath(mode)); value != "" {
+		return value, "file"
 	}
 	if mode == Named && m.store != nil {
 		if value := m.store.GetSetting("tunnel_token"); value != "" {
@@ -44,7 +58,7 @@ func (m *Manager) token(mode string) (string, string) {
 }
 
 func (m *Manager) writeToken(mode, value string) error {
-	if mode != Ngrok && mode != Named {
+	if tokenEnv(mode) == "" {
 		return errors.New("Invalid token provider.")
 	}
 	_, source := m.token(mode)
@@ -95,14 +109,12 @@ func (m *Manager) activate(mode, host string) error {
 	if mode == Named && (!hostnamePattern.MatchString(host) || len(host) > 253) {
 		return errors.New("Enter the public hostname without https:// or a path.")
 	}
-	if _, err := m.binary(mode); err != nil {
-		return err
-	}
-	if token, _ := m.token(mode); mode != Quick && token == "" {
-		return errors.New("Configure a token first.")
-	}
 	if m.cmd != nil && m.mode == mode && (mode != Named || host == m.hostname) {
 		return nil
+	}
+	bin, token, err := m.prepare(mode)
+	if err != nil {
+		return err
 	}
 	m.disableLocked()
 	m.mode = mode
@@ -111,7 +123,7 @@ func (m *Manager) activate(mode, host string) error {
 		m.hostname = host
 		m.save("tunnel_hostname", host)
 	}
-	return m.startLocked()
+	return m.launchLocked(bin, token)
 }
 
 func (m *Manager) status() map[string]any {
@@ -119,11 +131,12 @@ func (m *Manager) status() map[string]any {
 	_, cf := m.token(Named)
 	_, ngErr := m.binary(Ngrok)
 	_, cfErr := m.binary(Quick)
+	_, tsErr := m.binary(Funnel)
 	return map[string]any{
 		"mode": m.mode, "state": m.state, "running": m.cmd != nil, "url": m.url, "message": m.message,
 		"hostname": m.hostname, "origin": "http://" + NamedOrigin, "retry_at": m.retryAt,
 		"tokens":    map[string]string{Ngrok: ng, Named: cf},
-		"installed": map[string]bool{Ngrok: ngErr == nil, Quick: cfErr == nil, Named: cfErr == nil},
+		"installed": map[string]bool{Ngrok: ngErr == nil, Quick: cfErr == nil, Named: cfErr == nil, Funnel: tsErr == nil},
 	}
 }
 
@@ -157,12 +170,24 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 			fail(403, "Manage tunnels from localhost.")
 			return
 		}
-		var req struct{ Mode, Hostname, Token string }
+		var req struct {
+			checkRequest
+			Hostname, Token string
+		}
 		if r.Method != "GET" && r.ContentLength != 0 {
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req) != nil {
 				fail(400, "Invalid request.")
 				return
 			}
+		}
+		if r.Method == "POST" && r.URL.Path == "/api/tunnel/test" {
+			result, err := m.check(r.Context(), req.checkRequest)
+			if err != nil {
+				fail(400, err.Error())
+				return
+			}
+			json.NewEncoder(w).Encode(result)
+			return
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
