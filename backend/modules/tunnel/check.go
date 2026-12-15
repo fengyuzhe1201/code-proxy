@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func (m *Manager) probeGateway(next http.Handler) http.Handler {
 	})
 }
 
-type checkRequest struct{ Mode, URL, Kind, Model string }
+type checkRequest struct{ Mode, URL, Kind, Model, KeyID string }
 type checkResult struct {
 	Message string   `json:"message"`
 	Models  []string `json:"models,omitempty"`
@@ -59,7 +60,15 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	base := m.url
 	ready := m.state == "online" && q.Mode == m.mode && q.URL == base
 	m.mu.Unlock()
-	if !ready || !strings.HasPrefix(base, "https://") || !hostnamePattern.MatchString(strings.TrimPrefix(base, "https://")) {
+	localTest := q.Mode == "local"
+	if localTest {
+		// Derive the loopback destination from the accepting socket, never a submitted URL.
+		addr, ok := ctx.Value(http.LocalAddrContextKey).(*net.TCPAddr)
+		if !ok || !addr.IP.IsLoopback() || q.URL != "" || q.KeyID == "" {
+			return result, errors.New("Test locally from the loopback dashboard with an active key.")
+		}
+		base = "http://" + addr.String()
+	} else if !ready || !strings.HasPrefix(base, "https://") || !hostnamePattern.MatchString(strings.TrimPrefix(base, "https://")) {
 		return result, errors.New("Reconnect the selected tunnel before testing.")
 	}
 	p := probe{method: "GET", path: "/v1/models"}
@@ -78,7 +87,19 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	default:
 		return result, errors.New("Unknown test.")
 	}
-	p.key = readKey(filepath.Join(m.dir, "code-proxy.key"))
+	if q.KeyID != "" {
+		store, ok := m.store.(interface{ ActiveKey(string) (string, error) })
+		if !ok {
+			return result, errors.New("API key storage unavailable.")
+		}
+		key, err := store.ActiveKey(q.KeyID)
+		if err != nil || key == "" {
+			return result, errors.New("Choose an active API key.")
+		}
+		p.key = key
+	} else {
+		p.key = readKey(filepath.Join(m.dir, "code-proxy.key"))
+	}
 	if p.key == "" || strings.ContainsAny(p.key, " \r\n\t") {
 		return result, errors.New("Save a Code Proxy API key in ~/.config/api-keys/code-proxy.key first.")
 	}
@@ -86,30 +107,43 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	if err != nil {
 		return result, errors.New("Invalid tunnel address.")
 	}
-	auth := probePrefix + rand.Text()
-	m.probes.Store(auth, p)
-	defer m.probes.Delete(auth)
+	auth := "Bearer " + p.key
+	if !localTest {
+		auth = probePrefix + rand.Text()
+		m.probes.Store(auth, p)
+		defer m.probes.Delete(auth)
+	}
 	req.Header.Set("Authorization", auth)
-	req.Header.Set("ngrok-skip-browser-warning", "1")
+	if q.Mode == Ngrok {
+		req.Header.Set("ngrok-skip-browser-warning", "1")
+	}
 	if p.method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	client := http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return result, errors.New("HTTPS request failed. Check DNS, TLS and connector status.")
+		return result, errors.New("Request failed. Check the API address and connection.")
 	}
 	defer resp.Body.Close()
-	if _, unused := m.probes.Load(auth); unused {
+	if _, unused := m.probes.Load(auth); !localTest && unused {
 		return result, fmt.Errorf("HTTP %d · Request did not reach this gateway. Check the route and access rules.", resp.StatusCode)
 	}
 	if resp.StatusCode == 401 {
-		return result, errors.New("API key rejected. Check code-proxy.key against API Keys.")
+		return result, errors.New("API key rejected. Check the active key in API Keys.")
 	}
 	if resp.StatusCode != 200 {
 		return result, fmt.Errorf("HTTP %d · Check the provider and model.", resp.StatusCode)
 	}
-	return readCheck(q.Kind, resp)
+	result, err = readCheck(q.Kind, resp)
+	if err == nil && q.Kind == "models" {
+		if localTest {
+			result.Message = fmt.Sprintf("Local API reached · %d models", len(result.Models))
+		} else {
+			result.Message = fmt.Sprintf("HTTPS and API key verified · %d models", len(result.Models))
+		}
+	}
+	return result, err
 }
 
 func readCheck(kind string, resp *http.Response) (checkResult, error) {
@@ -125,7 +159,6 @@ func readCheck(kind string, resp *http.Response) (checkResult, error) {
 				result.Models = append(result.Models, item.ID)
 			}
 		}
-		result.Message = fmt.Sprintf("HTTPS and API key verified · %d models", len(result.Models))
 		return result, nil
 	}
 	type reply struct {

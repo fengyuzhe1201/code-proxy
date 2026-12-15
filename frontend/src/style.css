@@ -1,29 +1,35 @@
 @import "tailwindcss";
 
-/* Light theme overrides — applied when html has class "light" */
-.light {
-  --cp-bg: #f8fafc;
-  --cp-sidebar: #ffffff;
-  --cp-card: #ffffff;
-  --cp-card-alt: #f1f5f9;
-  --cp-border: #e2e8f0;
+:root {
+  --cp-text: #fff;
+  --cp-card-alt: #1e1e22;
+  --surface: #18181b;
+  --inset: #101013;
+  --line: #303035;
+  --muted: #a1a1aa;
+  --accent: #60a5fa;
+  --ok: #34d399;
+  --scroll-thumb: color-mix(in srgb, var(--muted) 46%, transparent);
+}
+:root.light {
   --cp-text: #1e293b;
-  --cp-text-secondary: #64748b;
-  --cp-text-muted: #94a3b8;
-  --cp-input-bg: #f1f5f9;
-  --cp-hover: #f1f5f9;
+  --cp-card-alt: #f1f5f9;
+  --surface: #fff;
+  --inset: #f9fafb;
+  --line: #e4e4e7;
+  --muted: #52525b;
+  --accent: #1d4ed8;
+  --ok: #047857;
 }
 
-/* Dark theme (default) — deep black */
-:root {
-  --cp-bg: #09090b;
-  --cp-sidebar: #0f0f12;
-  --cp-card: #0f0f12;
-  --cp-card-alt: #09090b;
-  --cp-border: #1e1e22;
-  --cp-text: #ffffff;
-  --cp-text-secondary: #9ca3af;
-  --cp-text-muted: #6b7280;
-  --cp-input-bg: #09090b;
-  --cp-hover: #1e1e22;
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar { width: 5px; height: 5px; background: transparent; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 9px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+  }
 }

@@ -7,6 +7,8 @@ export default defineConfig({
   build: {
     outDir: '../backend/embed/dist',
     emptyOutDir: true,
+    // Go skips nested files starting with an underscore, including Vue's shared helper.
+    rollupOptions: { output: { chunkFileNames: 'assets/chunk-[name]-[hash].js' } },
   },
   server: {
     proxy: {

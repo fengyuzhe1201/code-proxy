@@ -37,6 +37,8 @@ export const api = {
   getStats: (period) => request('/api/stats' + (period ? `?period=${period}` : '')),
 
   // API Keys
+  keySummaries: () => request('/api/keys?summary=1'),
+  readKey: id => request('/api/keys/' + encodeURIComponent(id)),
   listKeys: () => request('/api/keys'),
   createKey: (name) => request('/api/keys', { method: 'POST', body: JSON.stringify({ name }) }),
   toggleKey: (id, active) => request(`/api/keys/${id}`, { method: 'PUT', body: JSON.stringify({ is_active: active }) }),

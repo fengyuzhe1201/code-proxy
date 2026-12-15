@@ -73,6 +73,12 @@ func (db *DB) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_logs_provider ON request_logs(provider)`,
 	}
 
+	for _, m := range migrations {
+		if _, err := db.conn.Exec(m); err != nil {
+			return fmt.Errorf("exec migration: %w\nSQL: %s", err, m)
+		}
+	}
+
 	// Incremental migrations (ALTER TABLE - safe to re-run)
 	alterMigrations := []string{
 		`ALTER TABLE api_keys ADD COLUMN key_raw TEXT DEFAULT ''`,
@@ -80,12 +86,8 @@ func (db *DB) migrate() error {
 		`ALTER TABLE request_logs ADD COLUMN estimated_cost REAL DEFAULT 0`,
 	}
 	for _, m := range alterMigrations {
-		db.conn.Exec(m) // Ignore errors (column already exists)
-	}
-
-	for _, m := range migrations {
-		if _, err := db.conn.Exec(m); err != nil {
-			return fmt.Errorf("exec migration: %w\nSQL: %s", err, m)
+		if _, err := db.conn.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return fmt.Errorf("add column: %w", err)
 		}
 	}
 
@@ -192,6 +194,13 @@ func (db *DB) ListApiKeys() ([]ApiKey, error) {
 		keys = append(keys, k)
 	}
 	return keys, nil
+}
+
+// ActiveKey resolves a dashboard selection without exposing other credentials.
+func (db *DB) ActiveKey(id string) (string, error) {
+	var key string
+	err := db.conn.QueryRow("SELECT key_raw FROM api_keys WHERE id = ? AND is_active = 1", id).Scan(&key)
+	return key, err
 }
 
 func (db *DB) ValidateApiKey(rawKey string) (string, bool) {
@@ -679,7 +688,7 @@ func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 	}
 	defer rows.Close()
 
-	var res []map[string]any
+	res := []map[string]any{}
 	for rows.Next() {
 		var accountID, providerType, label, authMode string
 		var requests int

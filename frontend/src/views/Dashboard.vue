@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import PeriodSelector from '../components/PeriodSelector.vue'
 import BarChart from '../components/BarChart.vue'
 
 const props = defineProps({ theme: String })
@@ -9,14 +10,6 @@ const loading = ref(true)
 const period = ref('30d')
 const chartMetric = ref('requests')
 const expandedKey = ref(null)
-
-const periods = [
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-  { value: '60d', label: '60 days' },
-  { value: '', label: 'All time' },
-]
 
 const metrics = [
   { value: 'requests', label: 'Requests' },
@@ -98,11 +91,6 @@ async function load() {
   loading.value = false
 }
 
-function selectPeriod(p) {
-  period.value = p
-  load()
-}
-
 function fmtNum(n) {
   if (!n) return '0'
   return n.toLocaleString('en-US')
@@ -136,17 +124,7 @@ onMounted(load)
         </p>
       </div>
       <!-- Period selector -->
-      <div class="flex gap-1 p-1 rounded-lg" :class="props.theme === 'light' ? 'bg-gray-100' : 'bg-zinc-900'">
-        <button v-for="p in periods" :key="p.value" @click="selectPeriod(p.value)"
-                class="px-3 py-1.5 rounded-md text-xs font-medium transition-colors"
-                :class="period === p.value
-                  ? 'bg-blue-600 text-white'
-                  : props.theme === 'light'
-                    ? 'text-gray-500 hover:text-gray-900'
-                    : 'text-gray-400 hover:text-white'">
-          {{ p.label }}
-        </button>
-      </div>
+      <PeriodSelector v-model="period" @change="load" />
     </div>
 
     <div v-if="loading" class="text-gray-500">Loading...</div>

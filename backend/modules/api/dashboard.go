@@ -17,7 +17,7 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 	mux.HandleFunc("/api/keys", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "GET":
-			listApiKeys(w, db)
+			listApiKeys(w, db, r.URL.Query().Get("summary") == "1")
 		case "POST":
 			createApiKey(w, r, db)
 		default:
@@ -31,6 +31,15 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 			return
 		}
 		switch r.Method {
+		case "GET":
+			key, err := db.ActiveKey(id)
+			if err != nil || key == "" {
+				writeError(w, "Active key not found", 404)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{"key": key})
 		case "PUT":
 			toggleApiKey(w, r, db, id)
 		case "DELETE":
@@ -249,11 +258,20 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 
 // --- API Keys ---
 
-func listApiKeys(w http.ResponseWriter, db *database.DB) {
+func listApiKeys(w http.ResponseWriter, db *database.DB, summary bool) {
+	w.Header().Set("Cache-Control", "no-store")
 	keys, err := db.ListApiKeys()
 	if err != nil {
 		writeError(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if summary {
+		for i := range keys {
+			if keys[i].Key == "" {
+				keys[i].IsActive = false
+			}
+			keys[i].Key = ""
+		}
 	}
 	if keys == nil {
 		keys = []database.ApiKey{}

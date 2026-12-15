@@ -1,16 +1,14 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import CopySnippet from '../components/CopySnippet.vue'
 import TunnelGuide from '../components/TunnelGuide.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 
+import { modes } from '../tunnels.js'
+
+const route = useRoute()
 defineProps({ theme: String })
-const modes = [
-  { id: 'ngrok', example: 'https://your-domain.ngrok-free.dev', name: 'ngrok', note: 'Fixed dev domain', link: 'https://dashboard.ngrok.com/get-started/your-authtoken' },
-  { id: 'cloudflare-quick', example: 'https://your-tunnel.trycloudflare.com', name: 'Cloudflare Quick', note: 'Temporary URL · no token' },
-  { id: 'cloudflare-named', example: 'https://api.example.com', name: 'Cloudflare Named', note: 'Your own hostname', link: 'https://dash.cloudflare.com/' },
-  { id: 'tailscale-funnel', example: 'https://device.tailnet.ts.net', name: 'Tailscale Funnel', note: 'Public HTTPS · ts.net' }
-]
 const labels = { online: 'Connected', connecting: 'Connecting', stopped: 'Stopped', error: 'Failed', rate_limited: 'Rate limited', retrying: 'Reconnecting' }
 const current = ref(null)
 const selected = ref(modes[0])
@@ -43,7 +41,7 @@ async function refresh() {
     const data = await api.getTunnelStatus()
     if (id !== seq) return
     if (!current.value) {
-      choose(modes.find(m => m.id === data.mode) || modes[0])
+      choose(modes.find(m => m.id === route.query.mode) || modes.find(m => m.id === data.mode) || modes[0])
       host.value = data.hostname || ''
     }
     current.value = data
@@ -144,8 +142,8 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-.tunnels{--surface:#18181b;--line:#303035;--muted:#a1a1aa;--inset:#101013;--accent:#60a5fa;color:#fafafa;font-size:14px}
-.light{--surface:#fff;--line:#e4e4e7;--muted:#52525b;--inset:#f9fafb;--accent:#2563eb;color:#18181b}
+.tunnels{color:#fafafa;font-size:14px}
+.light{color:#18181b}
 .muted{color:var(--muted);font-size:13px;line-height:1.6}
 .panel,.choice,.btn,.field{background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .panel{padding:20px;border-radius:14px}

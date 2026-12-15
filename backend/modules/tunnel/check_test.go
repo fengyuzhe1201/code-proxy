@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,7 +53,12 @@ func TestCheckStream(t *testing.T) {
 }
 func TestCheckGuards(t *testing.T) {
 	m := &Manager{mode: Quick, state: "online", url: "https://example.trycloudflare.com", dir: t.TempDir()}
-	for _, q := range []checkRequest{{Quick, m.url, "sse", "test"}, {Quick, "https://example.org", "models", ""}, {Ngrok, m.url, "models", ""}} {
+	for _, q := range []checkRequest{
+		{Mode: Quick, URL: m.url, Kind: "sse", Model: "test"},
+		{Mode: Quick, URL: "https://example.org", Kind: "models"},
+		{Mode: Ngrok, URL: m.url, Kind: "models"},
+		{Mode: "local", URL: m.url, Kind: "models", KeyID: "test"},
+	} {
 		if _, err := m.check(context.Background(), q); err == nil || strings.Contains(err.Error(), "code-proxy.key") {
 			t.Fatal("invalid check was accepted")
 		}
@@ -75,5 +81,39 @@ func TestCheckModels(t *testing.T) {
 		if (err == nil) != tc.valid {
 			t.Errorf("unexpected result for %s: %v", tc.body, err)
 		}
+	}
+}
+
+type testKeyStore struct{ memory }
+
+func (testKeyStore) ActiveKey(id string) (string, error) {
+	if id == "chosen" {
+		return "test-only", nil
+	}
+	return "", nil
+}
+func TestLocalCheck(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer test-only" {
+			t.Error("unexpected probe")
+		}
+		w.Write([]byte(`{"data":[{"id":"example"}]}`))
+	}))
+	defer srv.Close()
+	m := &Manager{store: testKeyStore{memory{}}}
+	ctx := context.WithValue(context.Background(), http.LocalAddrContextKey, srv.Listener.Addr())
+	q := checkRequest{Mode: "local", Kind: "models", KeyID: "chosen"}
+	result, err := m.check(ctx, q)
+	if err != nil || len(result.Models) != 1 {
+		t.Fatalf("local check: %v %v", result, err)
+	}
+	q.URL = srv.URL
+	if _, err = m.check(ctx, q); err == nil {
+		t.Error("accepted caller URL")
+	}
+	q.URL = ""
+	ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.1")})
+	if _, err = m.check(ctx, q); err == nil {
+		t.Error("accepted non-loopback")
 	}
 }

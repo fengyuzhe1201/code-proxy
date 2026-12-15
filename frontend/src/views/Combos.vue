@@ -1,5 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import AppSelect from '../components/AppSelect.vue'
+import { providerModels } from '../models.js'
 import { api } from '../api.js'
 
 const props = defineProps({ theme: String })
@@ -16,25 +18,11 @@ const formModels = ref([])
 const formNameError = ref('')
 const saving = ref(false)
 
-// Add model modal
-const showModelSelect = ref(false)
-const modelSearch = ref('')
-const providerModels = ref([])
+const groups = ref([])
+const modelError = ref('')
 const loadingModels = ref(false)
 
 const VALID_NAME = /^[a-zA-Z0-9_-]+$/
-
-// Provider catalog for grouping (matches Providers.vue)
-const providerCatalog = [
-  { type: 'claude-cli', label: 'Claude Code', color: '#D97757', prefix: 'cc' },
-  { type: 'codex-cli', label: 'OpenAI Codex', color: '#3B82F6', prefix: 'cx' },
-  { type: 'gemini-cli', label: 'Gemini CLI', color: '#4285F4', prefix: 'gc' },
-  { type: 'anthropic-api', label: 'Anthropic', color: '#D97757', prefix: 'anthropic' },
-  { type: 'openai-api', label: 'OpenAI', color: '#10A37F', prefix: 'openai' },
-  { type: 'gemini-api', label: 'Gemini', color: '#4285F4', prefix: 'gemini' },
-  { type: 'antigravity', label: 'Antigravity', color: '#F59E0B', prefix: 'ag' },
-  { type: 'github-copilot', label: 'GitHub Copilot', color: '#333333', prefix: 'github' },
-]
 
 async function load() {
   try {
@@ -49,59 +37,28 @@ async function load() {
 
 async function loadModels() {
   loadingModels.value = true
+  modelError.value = ''
   try {
     const statuses = await api.getProviderStatuses()
-    const groups = []
-
-    for (const status of statuses) {
-      if (!status.available) continue
-      try {
-        const data = await api.getProviderModels(status.type)
-        if (data.models?.length) {
-          const catalog = providerCatalog.find(c => c.type === status.type)
-          groups.push({
-            type: status.type,
-            name: catalog?.label || status.name || status.type,
-            color: catalog?.color || '#6B7280',
-            prefix: catalog?.prefix || status.type,
-            models: data.models,
-          })
-        }
-      } catch {}
-    }
-
-    providerModels.value = groups
-  } catch (e) {
-    console.error('Error loading models:', e)
+    groups.value = await providerModels((statuses || []).filter(p => p.available))
+  } catch {
+    modelError.value = 'Could not load provider models.'
   } finally {
     loadingModels.value = false
   }
 }
 
-// Filtered combos for the model picker (exclude self when editing)
-const combosForPicker = computed(() => {
-  if (!editingCombo.value) return combos.value
-  return combos.value.filter(c => c.id !== editingCombo.value.id)
-})
-
-const filteredCombos = computed(() => {
-  if (!modelSearch.value.trim()) return combosForPicker.value
-  const q = modelSearch.value.toLowerCase()
-  return combosForPicker.value.filter(c => c.name.toLowerCase().includes(q))
-})
-
-const filteredProviderModels = computed(() => {
-  if (!modelSearch.value.trim()) return providerModels.value
-  const q = modelSearch.value.toLowerCase()
-  return providerModels.value
-    .map(g => ({
-      ...g,
-      models: g.models.filter(m =>
-        (m.id || '').toLowerCase().includes(q) ||
-        (m.name || '').toLowerCase().includes(q)
-      ),
-    }))
-    .filter(g => g.models.length > 0 || g.name.toLowerCase().includes(q))
+const options = computed(() => {
+  const choices = combos.value
+    .filter(c => c.id !== editingCombo.value?.id)
+    .map(c => ({ value: c.name, label: c.name, group: 'Combos' }))
+  for (const group of groups.value) {
+    for (const id of group.ids) {
+      choices.push({ value: id, label: id, group: group.label, keywords: group.names.get(id) })
+    }
+  }
+  const used = new Set(formModels.value)
+  return choices.filter(o => !used.has(o.value))
 })
 
 function openCreate() {
@@ -110,6 +67,7 @@ function openCreate() {
   formModels.value = []
   formNameError.value = ''
   showForm.value = true
+  loadModels()
 }
 
 function openEdit(combo) {
@@ -118,6 +76,7 @@ function openEdit(combo) {
   formModels.value = [...combo.models]
   formNameError.value = ''
   showForm.value = true
+  loadModels()
 }
 
 function closeForm() {
@@ -188,19 +147,6 @@ function moveDown(index) {
 
 function removeModel(index) {
   formModels.value = formModels.value.filter((_, i) => i !== index)
-}
-
-function openModelSelect() {
-  modelSearch.value = ''
-  showModelSelect.value = true
-  if (providerModels.value.length === 0) loadModels()
-}
-
-function selectModel(value) {
-  if (!formModels.value.includes(value)) {
-    formModels.value.push(value)
-  }
-  showModelSelect.value = false
 }
 
 onMounted(load)
@@ -410,17 +356,12 @@ onMounted(load)
               </div>
             </div>
 
-            <!-- Add Model button -->
-            <button @click="openModelSelect"
-                    class="w-full mt-2 py-2 border border-dashed rounded-lg text-xs flex items-center justify-center gap-1 transition-colors"
-                    :class="props.theme === 'light'
-                      ? 'border-gray-200 text-gray-400 hover:text-blue-600 hover:border-blue-300'
-                      : 'border-zinc-800 text-gray-500 hover:text-blue-400 hover:border-blue-500/30'">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-              </svg>
-              Add Model
-            </button>
+            <AppSelect class="mt-2" :label="loadingModels ? 'Loading models…' : 'Add Model'"
+              :disabled="loadingModels" :options="options" searchable
+              @update:model-value="formModels.push($event)" />
+            <p v-if="modelError" role="alert" class="mt-2 text-sm text-red-500">
+              {{ modelError }} <button class="underline" @click="loadModels">Retry</button>
+            </p>
           </div>
 
           <!-- Actions -->
@@ -435,102 +376,6 @@ onMounted(load)
                     class="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-2 rounded-lg text-sm font-medium transition-colors">
               {{ saving ? 'Saving...' : (editingCombo ? 'Save' : 'Create') }}
             </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
-    <!-- Add Model Modal -->
-    <Teleport to="body">
-      <div v-if="showModelSelect" class="fixed inset-0 z-[60] flex items-center justify-center">
-        <div class="absolute inset-0 bg-black/50" @click="showModelSelect = false"></div>
-        <div class="relative w-full max-w-sm mx-4 rounded-xl border shadow-2xl p-4"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800'">
-          <!-- Header -->
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-base font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">
-              Add Model to Combo
-            </h3>
-            <button @click="showModelSelect = false" class="p-1 rounded-lg transition-colors"
-                    :class="props.theme === 'light' ? 'text-gray-400 hover:bg-gray-100' : 'text-gray-500 hover:bg-zinc-800'">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
-          <!-- Search -->
-          <div class="relative mb-3">
-            <svg class="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2"
-                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'"
-                 fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-            <input v-model="modelSearch" placeholder="Search..."
-                   class="w-full pl-8 pr-3 py-1.5 border rounded-lg text-xs focus:outline-none focus:border-blue-500"
-                   :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-          </div>
-
-          <!-- Model List -->
-          <div class="max-h-72 overflow-y-auto space-y-3">
-            <!-- Loading -->
-            <div v-if="loadingModels" class="text-center py-6 text-xs"
-                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-              Loading models...
-            </div>
-
-            <template v-else>
-              <!-- Combos section -->
-              <div v-if="filteredCombos.length > 0">
-                <div class="flex items-center gap-1.5 mb-1.5 sticky top-0 py-0.5"
-                     :class="props.theme === 'light' ? 'bg-white' : 'bg-zinc-900'">
-                  <svg class="w-3.5 h-3.5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.429 9.75L2.25 12l4.179 2.25m0-4.5l5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L12 12.75 6.429 9.75" />
-                  </svg>
-                  <span class="text-xs font-medium text-blue-500">Combos</span>
-                  <span class="text-[10px]" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">({{ filteredCombos.length }})</span>
-                </div>
-                <div class="flex flex-wrap gap-1.5">
-                  <button v-for="c in filteredCombos" :key="c.id"
-                          @click="selectModel(c.name)"
-                          class="px-2 py-1 rounded-full text-xs font-medium border transition-all cursor-pointer"
-                          :class="props.theme === 'light'
-                            ? 'bg-white border-gray-200 text-gray-700 hover:border-blue-400 hover:bg-blue-50'
-                            : 'bg-zinc-900 border-zinc-700 text-gray-300 hover:border-blue-500/50 hover:bg-blue-500/5'">
-                    {{ c.name }}
-                  </button>
-                </div>
-              </div>
-
-              <!-- Provider groups -->
-              <div v-for="group in filteredProviderModels" :key="group.type">
-                <div class="flex items-center gap-1.5 mb-1.5 sticky top-0 py-0.5"
-                     :class="props.theme === 'light' ? 'bg-white' : 'bg-zinc-900'">
-                  <div class="w-2 h-2 rounded-full" :style="{ backgroundColor: group.color }"></div>
-                  <span class="text-xs font-medium" :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">{{ group.name }}</span>
-                  <span class="text-[10px]" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">({{ group.models.length }})</span>
-                </div>
-                <div class="flex flex-wrap gap-1.5">
-                  <button v-for="model in group.models" :key="model.id"
-                          @click="selectModel(group.prefix + '/' + model.id)"
-                          class="px-2 py-1 rounded-full text-xs font-medium border transition-all cursor-pointer"
-                          :class="props.theme === 'light'
-                            ? 'bg-white border-gray-200 text-gray-700 hover:border-blue-400 hover:bg-blue-50'
-                            : 'bg-zinc-900 border-zinc-700 text-gray-300 hover:border-blue-500/50 hover:bg-blue-500/5'">
-                    {{ model.name || model.id }}
-                  </button>
-                </div>
-              </div>
-
-              <!-- No results -->
-              <div v-if="filteredCombos.length === 0 && filteredProviderModels.length === 0"
-                   class="text-center py-6">
-                <svg class="w-6 h-6 mx-auto mb-1" :class="props.theme === 'light' ? 'text-gray-300' : 'text-gray-600'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                <p class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">No models found</p>
-              </div>
-            </template>
           </div>
         </div>
       </div>

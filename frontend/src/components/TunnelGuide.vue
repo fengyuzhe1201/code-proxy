@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
+import AppSelect from './AppSelect.vue'
 import CopySnippet from './CopySnippet.vue'
 
 const props = defineProps({
@@ -110,9 +111,8 @@ const curl = computed(() => 'curl -fsS "' + base.value + '/models" -H "Authoriza
         <template v-if="models.length">
           <p>Each button sends one “Reply only with PONG” request and may use model quota.</p>
           <div class="flex flex-wrap gap-2">
-            <select v-model="model" aria-label="Test model" :disabled="!!pending" @change="results = { models: results.models }">
-              <option v-for="id in models" :key="id">{{ id }}</option>
-            </select>
+            <AppSelect v-model="model" label="Test model" :options="models" searchable
+              class="flex-1 basis-60" :disabled="!!pending" @update:model-value="results = { models: results.models }" />
             <button :disabled="!!pending" @click="test('chat')">{{ pending === 'chat' ? 'Waiting…' : 'Test chat' }}</button>
             <button v-if="!quick" :disabled="!!pending" @click="test('sse')">{{ pending === 'sse' ? 'Streaming…' : 'Test SSE' }}</button>
           </div>
@@ -156,7 +156,7 @@ span,p{color:var(--muted)}
 span{font-size:12px;background:var(--inset);padding:3px 9px;border-radius:16px;font-weight:400;margin-left:4px}
 summary,a{color:var(--accent);cursor:pointer}
 summary:hover,a:hover{text-decoration:underline}
-button,select{background:var(--inset);max-width:100%;border:1px solid var(--line);padding:7px 12px;border-radius:8px;cursor:pointer}
+button{background:var(--inset);max-width:100%;border:1px solid var(--line);padding:7px 12px;border-radius:8px;cursor:pointer}
 button:hover:enabled{border-color:var(--accent)}
 button:disabled{opacity:.55;cursor:not-allowed}
 .primary{background:#2563eb;color:white}

@@ -6,7 +6,8 @@ import './style.css'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', component: () => import('./views/Dashboard.vue') },
+    { path: '/', component: () => import('./views/QuickStart.vue') },
+    { path: '/usage', component: () => import('./views/Dashboard.vue') },
     { path: '/keys', component: () => import('./views/ApiKeys.vue') },
     { path: '/providers', component: () => import('./views/Providers.vue') },
     { path: '/combos', component: () => import('./views/Combos.vue') },
