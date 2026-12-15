@@ -1,5 +1,8 @@
 <script setup>
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -95,16 +98,17 @@ function keyboard(e) {
     <button ref="trigger" type="button" :disabled="disabled" class="trigger" role="combobox" :aria-label="label"
       :aria-expanded="open" :aria-controls="open ? id : undefined" :aria-activedescendant="open ? activeId : undefined"
       @click="open ? close() : show()">
+      <slot name="prefix" />
       <img v-if="selected?.icon" :src="selected.icon" alt="" />
       <span class="title">{{ selected?.label || label }}</span>
       <small v-if="selected?.note">{{ selected.note }}</small>
-      <span v-if="selected?.online" class="online">Connected</span>
+      <span v-if="selected?.online" class="online">{{ t('connected') }}</span>
       <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
     <div v-if="open" class="menu" :class="{ above }" :style="{ maxHeight: height + 'px' }">
       <label v-if="searchable" class="filter">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-        <input ref="search" v-model="query" placeholder="Search models…" aria-label="Search models"
+        <input ref="search" v-model="query" :placeholder="t('searchModels')" :aria-label="t('searchModelsLabel')"
           role="combobox" aria-expanded="true" :aria-controls="id" :aria-activedescendant="activeId" autocomplete="off" />
       </label>
       <div :id="id" ref="list" role="listbox" :aria-label="label">
@@ -116,12 +120,12 @@ function keyboard(e) {
             <img v-if="option.icon" :src="option.icon" alt="" />
             <span class="title">{{ option.label }}</span>
             <small v-if="option.note">{{ option.note }}</small>
-            <span v-if="option.online" class="online">Connected</span>
+            <span v-if="option.online" class="online">{{ t('connected') }}</span>
             <svg v-if="value === option.value" class="check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.5 3.5L13 5"/></svg>
           </div>
         </template>
       </div>
-      <p v-if="!items.length" role="status">No matching models</p>
+      <p v-if="!items.length" role="status">{{ t('noMatchingModels') }}</p>
     </div>
   </div>
 </template>

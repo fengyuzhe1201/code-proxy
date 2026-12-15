@@ -1,11 +1,14 @@
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t, locale } = useI18n()
 
 const props = defineProps({
   items: { type: Array, default: () => [] },   // [{ label, value, color?, sub? }]
   theme: { type: String, default: 'dark' },
   maxBars: { type: Number, default: 8 },
-  valueFormatter: { type: Function, default: (v) => v.toLocaleString('en-US') },
+  valueFormatter: Function,
   barHeight: { type: Number, default: 28 },
 })
 
@@ -39,7 +42,7 @@ const colors = ['#3b82f6', '#f97316', '#10b981', '#8b5cf6', '#ef4444', '#06b6d4'
         </div>
         <span class="ml-2 text-xs font-medium whitespace-nowrap"
               :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">
-          {{ valueFormatter(item.value) }}
+          {{ valueFormatter ? valueFormatter(item.value) : item.value.toLocaleString(locale) }}
         </span>
         <span v-if="item.sub" class="ml-1 text-[10px] whitespace-nowrap"
               :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
@@ -47,6 +50,6 @@ const colors = ['#3b82f6', '#f97316', '#10b981', '#8b5cf6', '#ef4444', '#06b6d4'
         </span>
       </div>
     </div>
-    <p v-if="!items.length" class="text-xs text-center py-4 text-gray-500">No data</p>
+    <p v-if="!items.length" class="text-xs text-center py-4 text-gray-500">{{ t('noData') }}</p>
   </div>
 </template>

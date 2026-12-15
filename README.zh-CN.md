@@ -1,0 +1,87 @@
+# Code Proxy
+
+[English](README.md) · 简体中文
+
+Code Proxy 将本机的 Claude Code、OpenAI Codex、Gemini CLI 和云端模型接入同一个 OpenAI 兼容接口。你可以在 Cursor、Cline 或自己的程序中调用模型，在本地控制台管理账号、访问密钥和用量。
+
+本项目由 [fengyuzhe1201](https://github.com/fengyuzhe1201) 独立维护，基于 [Rodrigo Rodrigues 的原项目](https://github.com/rodrigorodriguescosta/code-proxy)。此分支重点维护 [Codex CLI 兼容性](https://github.com/rodrigorodriguescosta/code-proxy/issues/1)、多种公网隧道和中英文控制台。
+
+## 安装与启动
+
+从 [Releases](https://github.com/fengyuzhe1201/code-proxy/releases/latest) 下载与你的系统匹配的 ZIP 和 `SHA256SUMS`。Apple 芯片选 `darwin-arm64`，Intel Mac 选 `darwin-amd64`。Linux 提供 amd64 和 arm64，Windows 提供 amd64。二进制文件未签名，解压前请核对 SHA-256。开发分支的新功能可能尚未包含在已发布的版本中。
+
+在 macOS 或 Linux 运行 `./code-proxy`，在 Windows PowerShell 运行 `.\code-proxy.exe`。服务默认监听所有网络接口，请通过防火墙限制对 3456 端口的访问。远程使用时只公开专用 API 入口。
+
+### 从源码构建
+
+需要 Node.js 22、npm 以及 [backend/go.mod](backend/go.mod) 指定的 Go 工具链。前端构建产物会嵌入 Go 程序。
+
+```sh
+git clone https://github.com/fengyuzhe1201/code-proxy.git
+cd code-proxy
+(cd frontend && npm ci && npm test && npm run build)
+(cd backend && go test ./... && go build -o ../code-proxy .)
+./code-proxy
+```
+
+## 第一次调用模型
+
+打开[快速开始](http://127.0.0.1:3456/)。控制台首次打开时跟随浏览器语言，中文环境显示简体中文，其他语言默认显示英文。在侧栏底部或登录表单下方选择 **简体中文** 或 **English** 即可切换，选择保存在当前浏览器中。
+
+1. **选择模型**。先在「服务商」连接账号，或在本机安装并登录对应 CLI。返回「快速开始」刷新，复制完整模型 ID。
+2. **选择 API Key**。为客户端创建专用的 Code Proxy 密钥。服务商凭据和隧道 Token 请单独保管。
+3. **选择访问方式**。本机应用可以使用 `http://127.0.0.1:3456/v1`。如果请求由 Cursor 的服务器发起，请先在「隧道」页面连接公网隧道。
+4. **连接客户端**。在 Cursor 的 Settings → Models → API Keys 中填写 Code Proxy 密钥，开启 Override OpenAI Base URL，粘贴包含一次 `/v1` 的完整地址，并添加所选模型 ID。请选择支持 Chat Completions 的客户端。
+
+先点击「测试连接」获取模型列表。「测试对话」和「测试 SSE」各会发起一次模型请求，可能消耗额度。对话应返回 `PONG`，SSE 还应收到 `[DONE]`。
+
+## 三种模型接入方式
+
+| 方式 | 使用场景 |
+| --- | --- |
+| CLI | 由本机命令行工具执行任务。请先登录，再选择带有 `cli-cc/`、`cli-codex/` 等前缀的模型。 |
+| OAuth | 在控制台授权支持的订阅账号，由客户端负责对话和工具调用。 |
+| API Key | 在服务商页面填写上游密钥及必要的 Base URL，按上游规则计费。 |
+
+Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` 读取可见模型，默认目录为 `~/.codex`。缓存不可用时会回退到内置列表。CLI 最终答复通过一个 SSE 内容块返回。实际模型以「服务商」页面为准。
+
+可以在「模型组合」配置备用模型，在「服务商」设置账号优先级，在「用量」「账号用量」和「日志」查看请求、Token 和费用估算。实际费用以上游账单为准。
+
+## 公网隧道
+
+将连接器安装到 Code Proxy 可用的 PATH，选择服务商后按页面中的「使用指南」操作。
+
+| 方式 | 配置要点 |
+| --- | --- |
+| ngrok（默认） | 安装 ngrok v3，保存 [Authtoken](https://dashboard.ngrok.com/get-started/your-authtoken)，使用账号分配的 HTTPS 域名。 |
+| Cloudflare Quick | 安装 cloudflared，无需自有域名。重启后地址会变化，不支持 SSE。遇到 1015 限流后需稍后手动重启。 |
+| Cloudflare Named | 创建专用隧道，配置自有主机名，路由到 `http://127.0.0.1:3457`，填写主机名和 Token。 |
+| Tailscale Funnel | 本机登录 [Tailscale](https://tailscale.com/docs/features/tailscale-funnel)，启用 MagicDNS、HTTPS 和 Funnel，确保没有其他 Serve 或 Funnel 路由占用 443。 |
+
+隧道仅转发经过认证的 `GET /v1/models` 与 `POST /v1/chat/completions`。连接器显示已连接后，还需测试公网路由。隧道页的连接测试使用本机 `~/.config/api-keys/code-proxy.key`，通过隧道发送一次性令牌。密钥目录权限应为 700，文件权限应为 600。
+
+ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNEL_TOKEN`，其次读取上述目录中的 `ngrok.key` 和 `cloudflare-tunnel.key`。Tailscale 使用本机登录状态。
+
+## API 示例
+
+在本机环境中安全设置 `CODE_PROXY_API_KEY`，将 `MODEL_ID` 设置为从控制台复制的完整模型 ID。以下示例中的第二条请求会调用模型。
+
+```sh
+curl -fsS http://127.0.0.1:3456/v1/models \
+  -H "Authorization: Bearer $CODE_PROXY_API_KEY"
+
+curl -fsS http://127.0.0.1:3456/v1/chat/completions \
+  -H "Authorization: Bearer $CODE_PROXY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"model\":\"$MODEL_ID\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply only with PONG\"}]}"
+```
+
+## 配置与维护
+
+`PORT` 默认是 3456，`DATA_DIR` 默认是 `~/.code-proxy`，`WORK_DIR` 控制 CLI 工作目录。建议在「设置」启用控制台密码，妥善保管包含账号和密钥的备份。更多信息见[配置参数](README.md#configuration)、[VPS 部署](README.md#deploy-on-a-vps)和[发布流程](README.md#releases)。
+
+语言包位于 [frontend/src/i18n/locales](frontend/src/i18n/locales)。修改文案时请同步更新两种语言，并在 frontend 目录运行 `npm test` 检查键名和占位符。
+
+## 许可证
+
+项目采用 [MIT 许可证](LICENSE)。发布包包含第三方许可声明。服务商名称和标志归各自所有者所有。

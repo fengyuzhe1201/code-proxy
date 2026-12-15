@@ -2,6 +2,9 @@
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
 import PageHeader from '../components/PageHeader.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t, locale } = useI18n()
 
 const props = defineProps({ theme: String })
 
@@ -47,7 +50,7 @@ async function toggleKey(key) {
 }
 
 async function deleteKey(key) {
-  if (!confirm(`Delete key "${key.name}"?`)) return
+  if (!confirm(t('deleteKeyName', { name: key.name }))) return
   await api.deleteKey(key.id)
   await load()
 }
@@ -66,14 +69,14 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="API Keys" description="Manage access keys for the /v1/ API" />
+    <PageHeader :title="t('apiKeys')" :description="t('manageAccessKeysForTheV1')" />
 
     <!-- Require API Key toggle -->
     <div v-if="!loadingSettings" class="dashboard-card p-4 mb-6 flex items-center justify-between">
       <div>
-        <p class="text-sm font-medium" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Require API Key</p>
+        <p class="text-sm font-medium" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ t('requireAPIKey') }}</p>
         <p class="text-xs mt-0.5" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-          When disabled, /v1/* endpoints accept requests without authentication
+          {{ t('whenDisabledV1EndpointsAcceptRequests') }}
         </p>
       </div>
       <button @click="toggleRequireKey"
@@ -87,9 +90,9 @@ onMounted(() => {
     <!-- Create Key -->
     <div class="dashboard-card p-5 mb-6">
       <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider"
-          :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Create New Key</h3>
+          :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('createNewKey') }}</h3>
       <div class="flex gap-3">
-        <input v-model="newKeyName" placeholder="Key name (e.g. Cursor, Production)"
+        <input v-model="newKeyName" :placeholder="t('keyNameEGCursorProduction')"
                class="flex-1 border rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-blue-500"
                :class="props.theme === 'light'
                  ? 'bg-gray-50 border-gray-200 text-gray-900'
@@ -97,18 +100,18 @@ onMounted(() => {
                @keyup.enter="createKey" />
         <button @click="createKey"
                 class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-          Create
+          {{ t('create') }}
         </button>
       </div>
     </div>
 
     <!-- Keys List -->
     <div class="space-y-3">
-      <div v-if="loading" class="text-gray-500 text-center py-8">Loading...</div>
+      <div v-if="loading" class="text-gray-500 text-center py-8">{{ t('loading') }}</div>
       <div v-else-if="keys.length === 0"
            class="text-center py-8 border rounded-xl"
            :class="props.theme === 'light' ? 'text-gray-400 bg-white border-gray-200' : 'text-gray-500 bg-gray-900 border-zinc-800/50'">
-        No keys created
+        {{ t('noKeysCreated') }}
       </div>
 
       <div v-for="key in keys" :key="key.id"
@@ -120,26 +123,26 @@ onMounted(() => {
                     ? (props.theme === 'light' ? 'bg-green-100 text-green-700' : 'bg-green-400/10 text-green-400')
                     : (props.theme === 'light' ? 'bg-gray-100 text-gray-500' : 'bg-gray-500/10 text-gray-500')"
                   class="text-xs px-2 py-0.5 rounded-full font-medium">
-              {{ key.is_active ? 'Active' : 'Paused' }}
+              {{ key.is_active ? t('active') : t('paused') }}
             </span>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-              {{ new Date(key.created_at).toLocaleDateString('en-US') }}
+              {{ new Date(key.created_at).toLocaleDateString(locale) }}
             </span>
             <button @click="toggleKey(key)"
                     class="text-xs px-2 py-1 rounded transition-colors"
                     :class="props.theme === 'light'
                       ? 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
                       : 'text-gray-400 hover:text-white hover:bg-zinc-900'">
-              {{ key.is_active ? 'Pause' : 'Activate' }}
+              {{ key.is_active ? t('pause') : t('activate') }}
             </button>
             <button @click="deleteKey(key)"
                     class="text-xs px-2 py-1 rounded transition-colors"
                     :class="props.theme === 'light'
                       ? 'text-gray-400 hover:text-red-500 hover:bg-gray-100'
                       : 'text-gray-400 hover:text-red-400 hover:bg-zinc-900'">
-              Delete
+              {{ t('delete') }}
             </button>
           </div>
         </div>
@@ -151,7 +154,7 @@ onMounted(() => {
                   :class="props.theme === 'light'
                     ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                     : 'bg-zinc-900 hover:bg-zinc-800 text-white'">
-            {{ copiedId === key.id ? 'Copied!' : 'Copy' }}
+            {{ copiedId === key.id ? t('copiedLabel') : t('copy') }}
           </button>
         </div>
       </div>

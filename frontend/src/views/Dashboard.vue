@@ -1,9 +1,14 @@
 <script setup>
+import { timeAgo, fmtNum, fmtCost } from '../i18n/format.js'
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import MetricSelector from '../components/MetricSelector.vue'
 import PeriodSelector from '../components/PeriodSelector.vue'
 import BarChart from '../components/BarChart.vue'
 import PageHeader from '../components/PageHeader.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({ theme: String })
 const stats = ref(null)
@@ -12,11 +17,7 @@ const period = ref('30d')
 const chartMetric = ref('requests')
 const expandedKey = ref(null)
 
-const metrics = [
-  { value: 'requests', label: 'Requests' },
-  { value: 'tokens', label: 'Tokens' },
-  { value: 'cost', label: 'Cost' },
-]
+const chartValueFmt = computed(() => chartMetric.value === 'cost' ? fmtCost : fmtNum)
 
 const modelChartItems = computed(() => {
   if (!stats.value?.top_models) return []
@@ -77,11 +78,6 @@ function modelCost(m) {
   return (m.input_tokens / 1_000_000) * 3 + (m.output_tokens / 1_000_000) * 15
 }
 
-function chartValueFmt(v) {
-  if (chartMetric.value === 'cost') return fmtCost(v)
-  return fmtNum(v)
-}
-
 async function load() {
   loading.value = true
   try {
@@ -92,70 +88,42 @@ async function load() {
   loading.value = false
 }
 
-function fmtNum(n) {
-  if (!n) return '0'
-  return n.toLocaleString('en-US')
-}
-
-function fmtCost(n) {
-  if (!n) return '$0.00'
-  return '~$' + n.toFixed(4)
-}
-
-function timeAgo(t) {
-  const diff = Date.now() - new Date(t).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'now'
-  if (mins < 60) return mins + 'm'
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return hrs + 'h'
-  return Math.floor(hrs / 24) + 'd'
-}
-
 onMounted(load)
 </script>
 
 <template>
   <div>
-    <PageHeader title="Usage &amp; Analytics" description="API usage, token consumption, and request logs">
+    <PageHeader :title="t('usageAnalytics')" :description="t('apiUsageTokenConsumptionAndRequest')">
       <PeriodSelector v-model="period" @change="load" />
     </PageHeader>
 
-    <div v-if="loading" class="text-gray-500">Loading...</div>
+    <div v-if="loading" class="text-gray-500">{{ t('loading') }}</div>
 
     <template v-else-if="stats">
       <!-- Stats Cards -->
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div class="dashboard-card p-5">
-          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Total Requests</p>
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">{{ t('totalRequests') }}</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtNum(stats.total_requests) }}</p>
-          <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ fmtNum(stats.today_requests) }} today</p>
+          <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('today', { count: fmtNum(stats.today_requests) }) }}</p>
         </div>
         <div class="dashboard-card p-5">
-          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Input Tokens</p>
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">{{ t('inputTokens') }}</p>
           <p class="text-3xl font-bold text-blue-400 mt-2">{{ fmtNum(stats.total_input_tokens) }}</p>
         </div>
         <div class="dashboard-card p-5">
-          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Output Tokens</p>
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">{{ t('outputTokens') }}</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtNum(stats.total_output_tokens) }}</p>
         </div>
         <div class="dashboard-card p-5">
-          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Estimated Cost</p>
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">{{ t('estimatedCost') }}</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtCost(stats.estimated_cost) }}</p>
-          <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">Estimate, not actual billing</p>
+          <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('estimateNotActualBilling') }}</p>
         </div>
       </div>
 
       <!-- Metric toggle -->
-      <div class="flex gap-1 p-1 rounded-lg w-fit mb-4" :class="props.theme === 'light' ? 'bg-gray-100' : 'bg-zinc-900'">
-        <button v-for="m in metrics" :key="m.value" @click="chartMetric = m.value"
-                class="px-3 py-1 rounded-md text-xs font-medium transition-colors"
-                :class="chartMetric === m.value
-                  ? (props.theme === 'light' ? 'bg-white text-gray-900 shadow-sm' : 'bg-zinc-800 text-white')
-                  : (props.theme === 'light' ? 'text-gray-500 hover:text-gray-900' : 'text-gray-400 hover:text-white')">
-          {{ m.label }}
-        </button>
-      </div>
+      <MetricSelector v-model="chartMetric" class="w-fit mb-4" />
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- Left column -->
@@ -163,21 +131,21 @@ onMounted(load)
           <!-- Top Models Chart -->
           <div v-if="stats.top_models?.length" class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
-                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Usage by Model</h3>
+                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('usageByModel') }}</h3>
             <BarChart :items="modelChartItems" :theme="props.theme" :value-formatter="chartValueFmt" />
           </div>
 
           <!-- Per API Key Chart + Detail -->
           <div v-if="stats.per_key?.length" class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
-                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Usage by API Key</h3>
+                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('usageByAPIKey') }}</h3>
             <BarChart :items="keyChartItems" :theme="props.theme" :value-formatter="chartValueFmt" />
 
             <!-- Per-key detail: click a key to see model breakdown -->
             <div class="mt-4 pt-4 border-t" :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
               <p class="text-[10px] uppercase tracking-wider mb-2"
                  :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">
-                Click a key to see model breakdown
+                {{ t('clickAKeyToSeeModel') }}
               </p>
               <div class="flex flex-wrap gap-1.5">
                 <button v-for="k in stats.per_key" :key="k.key_id"
@@ -194,26 +162,26 @@ onMounted(load)
               <!-- Expanded key model breakdown -->
               <div v-if="expandedKey && keyModelsMap[expandedKey]?.length" class="mt-3">
                 <p class="text-xs font-medium mb-2" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-300'">
-                  Models for "{{ stats.per_key.find(k => k.key_id === expandedKey)?.key_name }}"
+                  {{ t('modelsFor', { name: stats.per_key.find(k => k.key_id === expandedKey)?.key_name }) }}
                 </p>
                 <BarChart :items="keyModelChartItems(expandedKey)" :theme="props.theme" :value-formatter="chartValueFmt" :bar-height="24" />
               </div>
-              <p v-else-if="expandedKey" class="mt-3 text-xs text-gray-500">No model data for this key</p>
+              <p v-else-if="expandedKey" class="mt-3 text-xs text-gray-500">{{ t('noModelDataForThisKey') }}</p>
             </div>
           </div>
 
           <!-- Quick Start -->
           <div class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider"
-                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Quick Start</h3>
+                :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('quickStart') }}</h3>
             <div class="rounded-lg p-4 font-mono text-sm space-y-1"
                  :class="props.theme === 'light' ? 'bg-gray-50 text-gray-700' : 'bg-zinc-950 text-gray-300'">
-              <p :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'"># Configure in Cursor:</p>
+              <p :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('configureInCursor') }}</p>
               <p>OpenAI Base URL: <span class="text-blue-400">https://your-public-url/v1</span></p>
-              <p>API Key: <span class="text-blue-400">(create one in API Keys tab)</span></p>
-              <p>Model: <span class="text-blue-400">cc/claude-opus-4-6:max</span></p>
-              <p class="pt-2" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'"># Note: Cursor requires a public URL (not localhost)</p>
-              <p :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'"># Use a VPS, Cloudflare tunnel, or similar</p>
+              <p>API Key: <span class="text-blue-400">{{ t('createOneInAPIKeysTab') }}</span></p>
+              <p>{{ t('modelLabel') }} <span class="text-blue-400">cc/claude-opus-4-6:max</span></p>
+              <p class="pt-2" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('noteCursorRequiresAPublicURL') }}</p>
+              <p :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('useAVPSCloudflareTunnelOr') }}</p>
             </div>
           </div>
         </div>
@@ -221,14 +189,14 @@ onMounted(load)
         <!-- Right column - Recent Requests -->
         <div class="dashboard-card p-5 h-fit">
           <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
-              :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Recent Requests</h3>
+              :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('recentRequests') }}</h3>
           <div>
             <div class="grid grid-cols-[1fr_auto_auto_auto] gap-2 text-xs pb-2 border-b mb-2"
                  :class="props.theme === 'light' ? 'text-gray-400 border-gray-200' : 'text-gray-500 border-zinc-800/50'">
-              <span>Model</span>
+              <span>{{ t('modelLabelTitle') }}</span>
               <span class="text-right">Tokens</span>
-              <span class="text-right">Cost</span>
-              <span class="text-right w-14">When</span>
+              <span class="text-right">{{ t('cost') }}</span>
+              <span class="text-right w-14">{{ t('when') }}</span>
             </div>
             <template v-if="stats.recent_requests?.length">
               <div v-for="(r, i) in stats.recent_requests" :key="i"
@@ -249,7 +217,7 @@ onMounted(load)
                 <span class="text-right w-14" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ timeAgo(r.created_at) }}</span>
               </div>
             </template>
-            <p v-else class="text-xs text-center py-4" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">No requests yet</p>
+            <p v-else class="text-xs text-center py-4" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('noRequestsYet') }}</p>
           </div>
         </div>
       </div>

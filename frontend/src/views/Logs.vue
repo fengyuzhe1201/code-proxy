@@ -1,7 +1,11 @@
 <script setup>
+import { timeAgo, fmtNum } from '../i18n/format.js'
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
 import PageHeader from '../components/PageHeader.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({ theme: String })
 
@@ -33,25 +37,10 @@ function prevPage() {
   }
 }
 
-function fmtNum(n) {
-  if (!n) return '0'
-  return n.toLocaleString('en-US')
-}
-
 function formatDuration(ms) {
   if (!ms) return '-'
   if (ms < 1000) return ms + 'ms'
   return (ms / 1000).toFixed(1) + 's'
-}
-
-function timeAgo(t) {
-  const diff = Date.now() - new Date(t).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'now'
-  if (mins < 60) return mins + 'm'
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return hrs + 'h'
-  return Math.floor(hrs / 24) + 'd'
 }
 
 function effortBadge(effort) {
@@ -69,13 +58,13 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="Request Logs" description="Detailed history of all requests">
+    <PageHeader :title="t('requestLogs')" :description="t('detailedHistoryOfAllRequests')">
       <button @click="load"
               class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
               :class="props.theme === 'light'
                 ? 'bg-gray-100 hover:bg-gray-200 text-gray-600'
                 : 'bg-zinc-900 hover:bg-zinc-800 text-gray-300'">
-        Refresh
+        {{ t('refresh') }}
       </button>
     </PageHeader>
 
@@ -84,29 +73,29 @@ onMounted(load)
         <thead>
           <tr class="border-b" :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Model</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('modelLabelTitle') }}</th>
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Effort</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('effort') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">In</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('in') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Out</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('out') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Duration</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('duration') }}</th>
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Key</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('key') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">When</th>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('when') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading">
             <td colspan="7" class="px-4 py-8 text-center text-xs"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Loading...</td>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('loading') }}</td>
           </tr>
           <tr v-else-if="logs.length === 0">
             <td colspan="7" class="px-4 py-8 text-center text-xs"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">No logs recorded</td>
+                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('noLogsRecorded') }}</td>
           </tr>
           <tr v-for="log in logs" :key="log.id"
               class="border-b transition-colors"
@@ -146,7 +135,7 @@ onMounted(load)
       <div v-if="total > limit" class="flex items-center justify-between px-4 py-3 border-t"
            :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
         <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-          {{ page * limit + 1 }}-{{ Math.min((page + 1) * limit, total) }} of {{ fmtNum(total) }}
+          {{ page * limit + 1 }}-{{ Math.min((page + 1) * limit, total) }} {{ t('of') }} {{ fmtNum(total) }}
         </span>
         <div class="flex gap-1">
           <button @click="prevPage" :disabled="page === 0"
@@ -154,14 +143,14 @@ onMounted(load)
                   :class="props.theme === 'light'
                     ? 'bg-gray-100 text-gray-500 hover:text-gray-700'
                     : 'bg-zinc-900 text-gray-400 hover:text-white'">
-            Previous
+            {{ t('previous') }}
           </button>
           <button @click="nextPage" :disabled="(page + 1) * limit >= total"
                   class="px-3 py-1 rounded text-xs disabled:opacity-30 transition-colors"
                   :class="props.theme === 'light'
                     ? 'bg-gray-100 text-gray-500 hover:text-gray-700'
                     : 'bg-zinc-900 text-gray-400 hover:text-white'">
-            Next
+            {{ t('next') }}
           </button>
         </div>
       </div>

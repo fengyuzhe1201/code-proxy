@@ -56,5 +56,5 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
             --title "Code Proxy $GITHUB_REF_NAME" --generate-notes \
-            --notes "Independent fork of rodrigorodriguescosta/code-proxy. This fork adds Codex CLI model discovery, Quick Start, chat and SSE checks, ngrok, Cloudflare Quick and Named tunnels, and Tailscale Funnel. Download the ZIP for your operating system and architecture, verify it against SHA256SUMS and extract it. Start Code Proxy and open http://127.0.0.1:3456 for Quick Start. Each archive includes the MIT license and third-party notices." \
+            --notes "Independent fork of rodrigorodriguescosta/code-proxy. The dashboard supports English and Simplified Chinese. Choose your language at the bottom of the sidebar or below the sign-in form. 控制台支持简体中文和英文，可在侧栏底部或登录页切换。各平台压缩包均附中文使用指南。 Download the ZIP for your operating system and architecture, verify it against SHA256SUMS and extract it. Start Code Proxy and open http://127.0.0.1:3456 for Quick Start. Each archive includes the MIT license and third-party notices." \
             *.zip SHA256SUMS

@@ -1,12 +1,15 @@
 <script setup>
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 const period = defineModel({ type: String, required: true })
 const emit = defineEmits(['change'])
 const periods = [
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-  { value: '60d', label: '60 days' },
-  { value: '', label: 'All time' },
+  { value: '24h', label: 'period24h' },
+  { value: '7d', label: 'period7Days' },
+  { value: '30d', label: 'period30Days' },
+  { value: '60d', label: 'period60Days' },
+  { value: '', label: 'allTime' },
 ]
 
 function select(value) {
@@ -17,9 +20,9 @@ function select(value) {
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-1 p-1 rounded-lg" role="group" aria-label="Usage period">
+  <div class="flex flex-wrap gap-1 p-1 rounded-lg" role="group" :aria-label="t('usagePeriod')">
     <button v-for="p in periods" :key="p.value" :aria-pressed="period === p.value" @click="select(p.value)"
-      class="px-3 py-1.5 rounded-md text-xs font-medium transition-colors">{{ p.label }}</button>
+      class="px-3 py-1.5 rounded-md text-xs font-medium transition-colors">{{ t(p.label) }}</button>
   </div>
 </template>
 

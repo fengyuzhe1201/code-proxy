@@ -1,5 +1,7 @@
 # Code Proxy
 
+English · [简体中文](README.zh-CN.md)
+
 This community fork of [rodrigorodriguescosta/code-proxy](https://github.com/rodrigorodriguescosta/code-proxy) maintains Codex CLI compatibility and multi-provider tunnels, including Tailscale Funnel. The upstream main branch last changed in March 2026 when this fork was created. See [upstream issue #1](https://github.com/rodrigorodriguescosta/code-proxy/issues/1).
 
 Codex runs in read-only, ephemeral sessions. The provider reads visible models from `$CODEX_HOME/models_cache.json` (default `~/.codex`) and falls back to legacy IDs when unavailable. Use a full ID such as `cli-codex/gpt-6.3-astra` if listed. The CLI returns its final answer in a single SSE content chunk.
@@ -222,6 +224,8 @@ The CLI Agent mode communicates with the `claude`/`codex` binary via a text-base
 For the best experience, prefer the **OAuth Provider** mode — your IDE handles everything natively with full integration (diffs, multi-file edits, tool approval, etc.).
 
 ## Dashboard
+
+The dashboard supports English and Simplified Chinese. It follows the browser language on first use and falls back to English. Choose **简体中文** or **English** at the bottom of the sidebar or below the sign-in form. The browser remembers the choice. Language files live in `frontend/src/i18n/locales/`. Run `npm test` in `frontend` to check both dictionaries.
 
 The web dashboard at `http://localhost:3456` gives you full visibility and control over your proxy.
 

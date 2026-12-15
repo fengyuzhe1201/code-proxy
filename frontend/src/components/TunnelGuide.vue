@@ -1,8 +1,12 @@
 <script setup>
+import { serverMessage } from '../i18n/messages.js'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 import AppSelect from './AppSelect.vue'
 import CopySnippet from './CopySnippet.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   provider: Object, url: String, origin: String, installed: Boolean, active: Boolean, same: Boolean
@@ -53,94 +57,94 @@ const curl = computed(() => 'curl -fsS "' + base.value + '/models" -H "Authoriza
 <template>
   <section class="guide space-y-5" aria-labelledby="usage-heading">
     <header class="flex items-center gap-3 flex-wrap">
-      <h3 class="font-semibold text-base" id="usage-heading">How to Use</h3>
+      <h3 class="font-semibold text-base" id="usage-heading">{{ t('howToUse') }}</h3>
       <span>{{ provider.name }}</span>
     </header>
     <ol class="space-y-4">
       <li>
-        <h4>Install {{ agent }} <span>{{ installed ? 'Detected' : 'Not detected' }}</span></h4>
+        <h4>{{ t('install') }} {{ agent }} <span>{{ installed ? t('detected') : t('notDetected') }}</span></h4>
         <details :open="!installed">
-          <summary>macOS · Homebrew and version check</summary>
+          <summary>{{ t('macosHomebrewAndVersionCheck') }}</summary>
           <CopySnippet :text="install" />
           <CopySnippet :text="version" />
-          <p>Other platforms · <a :href="download" target="_blank" rel="noreferrer">Download {{ agent }} ↗</a>. Make the CLI available on the Code Proxy PATH.</p>
+          <p>{{ t('otherPlatforms') }} <a :href="download" target="_blank" rel="noreferrer">{{ t('download') }} {{ agent }} ↗</a>{{ t('makeTheCLIAvailableOnThe') }}</p>
         </details>
       </li>
       <li>
-        <h4>Authentication</h4>
-        <p v-if="quick">No account, token or domain required. Anyone with the URL can reach the API, which requires a Code Proxy key.</p>
-        <p v-else-if="named">Add your domain to <a :href="provider.link" target="_blank" rel="noreferrer">Cloudflare ↗</a>. Open Networking → Tunnels → Create a tunnel. Use a dedicated tunnel. Copy only the token from the connector command and choose <b>Save token</b> above. Skip the service installation.</p>
+        <h4>{{ t('authentication') }}</h4>
+        <p v-if="quick">{{ t('noAccountTokenOrDomainRequired') }}</p>
+        <p v-else-if="named">{{ t('addYourDomainTo') }} <a :href="provider.link" target="_blank" rel="noreferrer">Cloudflare ↗</a>{{ t('openNetworkingTunnelsCreateATunnel') }} <b>{{ t('saveToken') }}</b> {{ t('aboveSkipTheServiceInstallation') }}</p>
         <template v-else-if="funnel">
-          <p>Open Tailscale, allow the network extension and VPN configuration, then sign in and connect. Verify that this device belongs to the intended tailnet. No tunnel token is needed.</p>
+          <p>{{ t('openTailscaleAllowTheNetworkExtension') }}</p>
           <CopySnippet text="tailscale status" />
         </template>
-        <p v-else>Sign in and copy <a :href="provider.link" target="_blank" rel="noreferrer">Your Authtoken ↗</a>. Paste just the token above and choose <b>Save token</b>. Skip this if configured. Code Proxy passes it to ngrok automatically.</p>
+        <p v-else>{{ t('signInAndCopy') }} <a :href="provider.link" target="_blank" rel="noreferrer">Your Authtoken ↗</a>{{ t('pasteJustTheTokenAboveAnd') }} <b>{{ t('saveToken') }}</b>{{ t('skipThisIfConfiguredCodeProxy') }}</p>
       </li>
       <li>
-        <h4>Configure {{ provider.name }}</h4>
-        <p v-if="quick">Each start creates a temporary trycloudflare.com URL. Update Cursor each time. Use another provider for SSE streaming.</p>
+        <h4>{{ t('configure') }} {{ provider.name }}</h4>
+        <p v-if="quick">{{ t('eachStartCreatesATemporaryTrycloudflare') }}</p>
         <template v-else-if="named">
-          <p>Enter a hostname like <code>api.example.com</code> above without a scheme or path. In Cloudflare, choose Routes → Add route → Published application. Match the hostname, choose HTTP and enter this service address. Save the route.</p>
+          <p>{{ t('enterAHostnameLike') }} <code>api.example.com</code> {{ t('aboveWithoutASchemeOrPath') }}</p>
           <CopySnippet :text="origin.replace('http://', '')" />
-          <p>Keep the dashboard port private. Connected only confirms that the connector is running.</p>
+          <p>{{ t('keepTheDashboardPortPrivateConnected') }}</p>
         </template>
         <template v-else-if="funnel">
-          <p>Enable MagicDNS, HTTPS certificates and <a href="https://tailscale.com/docs/features/tailscale-funnel" target="_blank" rel="noreferrer">Funnel access ↗</a>. Before starting, check that no existing Serve or Funnel route uses port 443. An active Code Proxy Funnel already uses this port.</p>
+          <p>{{ t('enableMagicDNSHTTPSCertificatesAnd') }} <a href="https://tailscale.com/docs/features/tailscale-funnel" target="_blank" rel="noreferrer">{{ t('funnelAccess') }}</a>{{ t('beforeStartingCheckThatNoExisting') }}</p>
           <CopySnippet text="tailscale funnel status --json" />
         </template>
-        <p v-else>Code Proxy uses the HTTPS domain assigned by ngrok. Stop any standalone agent using that domain before starting here.</p>
+        <p v-else>{{ t('codeProxyUsesTheHTTPSDomain') }}</p>
       </li>
       <li>
-        <h4>Start tunnel</h4>
-        <p v-if="url">Connected. Choose <b>Copy URL</b> above or copy the Base URL below.</p>
-        <p v-else><template v-if="!same || !active">Choose <b>{{ active ? 'Switch to ' + provider.name : 'Start tunnel' }}</b> above. </template>Wait for <b>Connected</b>, then choose <b>Copy URL</b>. Code Proxy manages the connector.</p>
+        <h4>{{ t('startTunnel') }}</h4>
+        <p v-if="url">{{ t('connectedChoose') }} <b>{{ t('copyURL') }}</b> {{ t('aboveOrCopyTheBaseURL') }}</p>
+        <p v-else><template v-if="!same || !active">{{ t('choose') }} <b>{{ active ? t('switchToName', { name: provider.name }) : t('startTunnel') }}</b> {{ t('above') }} </template>{{ t('waitFor') }} <b>{{ t('connected') }}</b>{{ t('thenChoose') }} <b>{{ t('copyURL') }}</b>{{ t('codeProxyManagesTheConnector') }}</p>
       </li>
       <li>
-        <h4>Cursor configuration <span>{{ url ? 'Current Base URL' : 'Example only' }}</span></h4>
-        <p>In Settings → Models → API Keys, enable <b>Override OpenAI Base URL</b>. Include <code>/v1</code> once.</p>
+        <h4>{{ t('cursorConfiguration') }} <span>{{ url ? t('currentBaseURL') : t('exampleOnly') }}</span></h4>
+        <p>{{ t('inSettingsModelsAPIKeysEnable') }} <b>Override OpenAI Base URL</b>{{ t('include') }} <code>/v1</code> {{ t('once') }}</p>
         <CopySnippet :text="base" />
-        <p>API Key · Use a <router-link to="/keys">Code Proxy API key</router-link>. Keep the tunnel token out of Cursor.</p>
-        <p>Model · {{ model ? 'Use this ID or select another from' : 'Copy an available ID from' }} <router-link to="/providers">Providers</router-link>.</p>
+        <p>{{ t('apiKeyUseA') }} <router-link to="/keys">Code Proxy API key</router-link>{{ t('keepTheTunnelTokenOutOf') }}</p>
+        <p>{{ t('model') }} {{ model ? t('useThisIDOrSelectAnother') : t('copyAnAvailableIDFrom') }} <router-link to="/providers">{{ t('providers') }}</router-link>.</p>
         <CopySnippet v-if="model" :text="model" />
       </li>
       <li>
-        <h4>Test connection</h4>
-        <p v-if="!url">Connect {{ provider.name }} to run checks against its current URL.</p>
-        <p v-else>Check HTTPS, API key and models from this computer without invoking a model. The gateway uses <code>~/.config/api-keys/code-proxy.key</code> locally. Only a single-use token travels over the tunnel.</p>
-        <button class="primary" :disabled="!url || !!pending" @click="test('models')">{{ pending === 'models' ? 'Checking…' : 'Test connection' }}</button>
+        <h4>{{ t('testConnection') }}</h4>
+        <p v-if="!url">{{ t('connect') }} {{ provider.name }} {{ t('toRunChecksAgainstItsCurrent') }}</p>
+        <p v-else>{{ t('checkHTTPSAPIKeyAndModels') }} <code>~/.config/api-keys/code-proxy.key</code> {{ t('locallyOnlyASingleUseToken') }}</p>
+        <button class="primary" :disabled="!url || !!pending" @click="test('models')">{{ pending === 'models' ? t('checking') : t('testConnection') }}</button>
         <template v-if="models.length">
-          <p>Each button sends one “Reply only with PONG” request and may use model quota.</p>
+          <p>{{ t('eachButtonSendsOneReplyOnly') }}</p>
           <div class="flex flex-wrap gap-2">
-            <AppSelect v-model="model" label="Test model" :options="models" searchable
+            <AppSelect v-model="model" :label="t('testModel')" :options="models" searchable
               class="flex-1 basis-60" :disabled="!!pending" @update:model-value="results = { models: results.models }" />
-            <button :disabled="!!pending" @click="test('chat')">{{ pending === 'chat' ? 'Waiting…' : 'Test chat' }}</button>
-            <button v-if="!quick" :disabled="!!pending" @click="test('sse')">{{ pending === 'sse' ? 'Streaming…' : 'Test SSE' }}</button>
+            <button :disabled="!!pending" @click="test('chat')">{{ pending === 'chat' ? t('waiting') : t('testChat') }}</button>
+            <button v-if="!quick" :disabled="!!pending" @click="test('sse')">{{ pending === 'sse' ? t('streaming') : t('testSSE') }}</button>
           </div>
         </template>
         <div role="status">
-          <p v-for="(result, key) in results" :key="key" :class="result.error ? 'failed' : 'passed'">{{ result.error ? '✕' : '✓' }} {{ key.toUpperCase() }} · {{ result.message }}</p>
+          <p v-for="(result, key) in results" :key="key" :class="result.error ? 'failed' : 'passed'">{{ result.error ? '✕' : '✓' }} {{ key.toUpperCase() }} · {{ serverMessage(result.message) }}</p>
         </div>
         <details v-if="url">
-          <summary>Verify from another network with curl</summary>
-          <p>Confirm the hostname first. Set CODE_PROXY_API_KEY privately in your remote shell. This request sends the actual key over HTTPS. Expect a JSON model list.</p>
+          <summary>{{ t('verifyFromAnotherNetworkWithCurl') }}</summary>
+          <p>{{ t('confirmTheHostnameFirstSetCODE') }}</p>
           <CopySnippet :text="curl" />
         </details>
       </li>
     </ol>
     <details>
-      <summary>Troubleshooting · {{ provider.name }}</summary>
+      <summary>{{ t('troubleshooting') }} {{ provider.name }}</summary>
       <template v-if="funnel">
-        <p>If Sign in does nothing or status shows NeedsLogin, run the command below and complete browser authorization. For NeedsMachineAuth, ask the tailnet admin to approve this device.</p>
+        <p>{{ t('ifSignInDoesNothingOr') }}</p>
         <CopySnippet text="tailscale login" />
-        <p>Check Funnel permissions with your admin. If port 443 is occupied, review existing routes before making changes. Verify from outside the tailnet to rule out private DNS.</p>
+        <p>{{ t('checkFunnelPermissionsWithYourAdmin') }}</p>
       </template>
-      <p v-else-if="mode === 'ngrok'">If authentication fails, verify the Authtoken and account. For an endpoint conflict, check active agents in the ngrok dashboard. Check usage limits if requests are rejected.</p>
+      <p v-else-if="mode === 'ngrok'">{{ t('ifAuthenticationFailsVerifyTheAuthtoken') }}</p>
       <template v-else>
-        <p>Cloudflare 1015 / HTTP 429 pauses automatic retries. Wait for the limit to clear before restarting manually.</p>
-        <p v-if="named">For 502 errors, verify the HTTP service address above and check for duplicate connectors. For redirects, review Cloudflare Access rules.</p>
-        <p v-else>For a stale URL, copy the latest address. If Cursor requires streaming, switch to ngrok, Named or Funnel.</p>
+        <p>{{ t('cloudflare1015HTTP429PausesAutomatic') }}</p>
+        <p v-if="named">{{ t('for502ErrorsVerifyTheHTTP') }}</p>
+        <p v-else>{{ t('forAStaleURLCopyThe') }}</p>
       </template>
-      <p>For HTTP 401, verify that your Code Proxy key is active. If the model list works but chat fails, check the provider login and selected model.</p>
+      <p>{{ t('forHTTP401VerifyThatYour') }}</p>
     </details>
   </section>
 </template>

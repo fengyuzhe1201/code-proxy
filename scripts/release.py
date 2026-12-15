@@ -53,9 +53,10 @@ def package(tag, target, work):
         z.write(binary, binary.name)
         z.write("LICENSE")
         z.write("README.md")
+        z.write("README.zh-CN.md")
         z.writestr("THIRD_PARTY_NOTICES.txt", notices(env))
     with zipfile.ZipFile(archive) as z:
-        if z.testzip() or set(z.namelist()) != {binary.name, "LICENSE", "README.md", "THIRD_PARTY_NOTICES.txt"}:
+        if z.testzip() or set(z.namelist()) != {binary.name, "LICENSE", "README.md", "README.zh-CN.md", "THIRD_PARTY_NOTICES.txt"}:
             raise RuntimeError(f"Invalid archive for {target}")
         if z.read("LICENSE") != Path("LICENSE").read_bytes() or b"vue-router" not in z.read("THIRD_PARTY_NOTICES.txt"):
             raise RuntimeError(f"Missing notices for {target}")
@@ -67,6 +68,7 @@ def main(tag):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise SystemExit("Expected a stable vMAJOR.MINOR.PATCH tag")
     env = dict(os.environ, VITE_APP_VERSION=tag)
+    subprocess.run(["npm", "test"], cwd="frontend", check=True)
     subprocess.run(["npm", "run", "build"], cwd="frontend", env=env, check=True)
     for name in ("index-", "chunk-About-"):
         bundle, = (FRONTEND / "assets").glob(name + "*.js")

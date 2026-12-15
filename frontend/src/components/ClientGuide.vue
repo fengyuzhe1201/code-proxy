@@ -1,6 +1,9 @@
 <script setup>
 import { ref, computed } from 'vue'
 import CopySnippet from './CopySnippet.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 const props = defineProps({ base: String, model: String, remote: Boolean, ready: Boolean })
 const tab = ref('Cursor')
 const clients = ['Cursor', 'Cline', 'Python', 'cURL', 'Claude Code', 'Codex CLI']
@@ -23,24 +26,24 @@ const python = computed(() => [
 
 <template>
   <section class="panel space-y-3">
-    <h3 class="font-semibold text-base">Client setup</h3>
-    <div class="flex flex-wrap gap-2" aria-label="Client">
+    <h3 class="font-semibold text-base">{{ t('clientSetup') }}</h3>
+    <div class="flex flex-wrap gap-2" :aria-label="t('client')">
       <button v-for="item in clients" :key="item" :aria-pressed="tab === item" @click="tab = item">{{ item }}</button>
     </div>
     <p v-if="tab === 'Claude Code' || tab === 'Codex CLI'">
-      Code Proxy can run {{ tab }} as a provider. As a client it needs {{ tab === 'Claude Code' ? 'Anthropic Messages (/v1/messages)' : 'Responses (/v1/responses)' }}, which this server does not expose. Use a Chat Completions client to call the selected model.
+      {{ t('codeProxyCanRun') }} {{ tab }} {{ t('asAProviderAsAClient') }} {{ tab === 'Claude Code' ? 'Anthropic Messages (/v1/messages)' : 'Responses (/v1/responses)' }}{{ t('whichThisServerDoesNotExpose') }}
     </p>
     <template v-else-if="tab === 'Cursor'">
-      <p v-if="!remote">Choose a public tunnel in step 3 for requests sent by Cursor’s servers. Local addresses only work on this computer.</p>
-      <p>In Settings → Models → API Keys, enter the Code Proxy key under OpenAI. Enable Override OpenAI Base URL and paste the full Base URL including /v1. Add the exact model ID above and select it in chat.</p>
-      <p>Use a Chat Completions model. Features requiring the Responses API are unavailable.</p>
+      <p v-if="!remote">{{ t('chooseAPublicTunnelInStep') }}</p>
+      <p>{{ t('inSettingsModelsAPIKeysEnter') }}</p>
+      <p>{{ t('useAChatCompletionsModelFeatures') }}</p>
     </template>
-    <p v-else-if="tab === 'Cline'">Choose OpenAI Compatible in the provider settings. Paste the Base URL, API key and model ID above. Start a task with “Reply only with PONG” to check basic chat before using tools.</p>
+    <p v-else-if="tab === 'Cline'">{{ t('chooseOpenAICompatibleInTheProvider') }}</p>
     <template v-else-if="ready">
-      <p>Set CODE_PROXY_API_KEY privately in your environment. Running this {{ tab === 'Python' ? 'Python 3' : 'shell' }} example sends one request. Look for PONG in the JSON response.</p>
+      <p>{{ t('setCODEPROXYAPIKEYPrivately') }} {{ tab === 'Python' ? 'Python 3' : 'shell' }} {{ t('exampleSendsOneRequestLookFor') }}</p>
       <CopySnippet :key="tab" :text="tab === 'Python' ? python : curl" />
     </template>
-    <p v-else>Complete steps 1–3 to generate an example for your configuration.</p>
+    <p v-else>{{ t('completeSteps13ToGenerate') }}</p>
   </section>
 </template>
 

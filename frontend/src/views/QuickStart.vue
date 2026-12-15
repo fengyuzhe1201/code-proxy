@@ -1,4 +1,5 @@
 <script setup>
+import { serverMessage } from '../i18n/messages.js'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 import { providerModels } from '../models.js'
@@ -7,13 +8,16 @@ import AppSelect from '../components/AppSelect.vue'
 import CopySnippet from '../components/CopySnippet.vue'
 import ClientGuide from '../components/ClientGuide.vue'
 import PageHeader from '../components/PageHeader.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 defineProps({ theme: String })
 const providers = ref([]), keys = ref([]), tunnel = ref(null)
 const provider = ref(''), model = ref(''), keyId = ref(''), access = ref('')
 const loading = ref(true), error = ref(''), creating = ref(false), name = ref('')
 const copied = ref(false), pending = ref(''), results = ref({})
-const local = { id: 'local', name: 'Local', note: 'This computer only' }
+const local = { id: 'local', note: 'thisComputerOnly' }
 const methods = [local, ...modes]
 const method = computed(() => methods.find(m => m.id === access.value) || local)
 const selected = computed(() => providers.value.find(p => p.type === provider.value))
@@ -24,26 +28,26 @@ const providerOptions = computed(() => providers.value.map(p => ({
 })))
 const keyOptions = computed(() => keys.value.map(k => ({ value: k.id, label: k.name, note: '· ' + k.id.slice(-6) })))
 const accessOptions = computed(() => methods.map(m => ({
-  value: m.id, label: m.name, note: m.note, online: tunnel.value?.mode === m.id && tunnel.value.state === 'online'
+  value: m.id, label: m === local ? t('local') : m.name, note: t(m.note), online: tunnel.value?.mode === m.id && tunnel.value.state === 'online'
 })))
 const key = computed(() => keys.value.find(k => k.id === keyId.value))
 const remote = computed(() => access.value !== 'local')
 const setup = computed(() => '/tunnel?mode=' + access.value)
 const url = computed(() => {
   if (!remote.value) return window.location.origin
-  const t = tunnel.value
-  return t?.mode === access.value && t.state === 'online' ? t.url : ''
+  const current = tunnel.value
+  return current?.mode === access.value && current.state === 'online' ? current.url : ''
 })
 const ready = computed(() => !!(url.value && model.value && key.value))
 const passed = computed(() => results.value.chat?.ok || results.value.sse?.ok)
 const steps = computed(() => [
-  { id: 'provider', title: 'Choose a model', done: !!model.value },
-  { id: 'key', title: 'Choose an API Key', done: !!key.value },
-  { id: 'access', title: 'Choose access', done: !!url.value },
-  { id: 'client', title: 'Connect your client', done: !!passed.value }
+  { id: 'provider', title: t('chooseAModel'), done: !!model.value },
+  { id: 'key', title: t('chooseAnAPIKey'), done: !!key.value },
+  { id: 'access', title: t('chooseAccess'), done: !!url.value },
+  { id: 'client', title: t('connectYourClient'), done: !!passed.value }
 ])
 const progress = computed(() => steps.value.filter(step => step.done).length)
-const checks = { models: 'Test connection', chat: 'Test chat', sse: 'Test SSE' }
+const checks = { models: 'testConnection', chat: 'testChat', sse: 'testSSE' }
 let timer, copyTimer, controller
 function selectModel() {
   const ids = selected.value?.ids || []
@@ -80,7 +84,7 @@ async function load() {
     selectModel()
     keyId.value = keys.value.find(k => k.id === savedKey)?.id || keys.value[0]?.id || ''
     access.value = methods.find(m => m.id === route)?.id || (tunnel.value?.state === 'online' ? tunnel.value.mode : 'local')
-  } catch (e) { error.value = e.message }
+  } catch (e) { error.value = serverMessage(e.message) }
   finally { loading.value = false }
 }
 async function create() {
@@ -92,7 +96,7 @@ async function create() {
     keys.value.unshift({ id: created.id, name: created.name })
     keyId.value = created.id
     name.value = ''
-  } catch (e) { error.value = e.message }
+  } catch (e) { error.value = serverMessage(e.message) }
   finally { creating.value = false }
 }
 async function copyKey() {
@@ -104,7 +108,7 @@ async function copyKey() {
     copied.value = true
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => copied.value = false, 1800)
-  } catch { error.value = 'Could not copy this key. Refresh or open API Keys.' }
+  } catch { error.value = t('couldNotCopyThisKeyRefresh') }
 }
 async function test(kind) {
   if (!ready.value || pending.value) return
@@ -126,81 +130,81 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer); controller?.a
 
 <template>
   <div class="start space-y-6" :class="{ light: theme === 'light' }">
-    <PageHeader title="Quick Start" description="Set up your first model request, then copy the settings into your client.">
-      <button :disabled="loading || !!pending || creating" @click="load">Refresh</button>
+    <PageHeader :title="t('quickStart')" :description="t('setUpYourFirstModelRequest')">
+      <button :disabled="loading || !!pending || creating" @click="load">{{ t('refresh') }}</button>
     </PageHeader>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="loading">Checking your setup…</p>
+    <p v-if="loading">{{ t('checkingYourSetup') }}</p>
     <template v-else>
       <div class="flow flex flex-wrap items-center gap-3">
-        <nav aria-label="Setup steps">
+        <nav :aria-label="t('setupSteps')">
           <ol class="flex flex-wrap items-center gap-3">
             <li v-for="(step, index) in steps" :key="step.id">
               <span v-if="index" aria-hidden="true" class="mr-3">→</span>
-              <a :href="'#' + step.id" :class="{ done: step.done }">{{ index + 1 }}. {{ step.title }}<span v-if="step.done" class="sr-only"> completed</span></a>
+              <a :href="'#' + step.id" :class="{ done: step.done }">{{ index + 1 }}. {{ step.title }}<span v-if="step.done" class="sr-only"> {{ t('completed') }}</span></a>
             </li>
           </ol>
         </nav>
-        <strong class="ml-auto">{{ progress }} / {{ steps.length }} steps</strong>
-        <router-link to="/logs">View logs ↗</router-link>
+        <strong class="ml-auto">{{ progress }} / {{ steps.length }} {{ t('steps') }}</strong>
+        <router-link to="/logs">{{ t('viewLogs') }}</router-link>
       </div>
       <div class="grid gap-6 lg:grid-cols-2 items-start">
         <div class="panel">
           <section id="provider">
-            <h3><i :class="{ done: steps[0].done }">1<span v-if="steps[0].done" class="sr-only"> completed</span></i> {{ steps[0].title }} <router-link to="/providers">Providers ↗</router-link></h3>
-            <p v-if="!providers.length">Open Providers to connect an account or sign in to a local CLI. Return here and refresh.</p>
+            <h3><i :class="{ done: steps[0].done }">1<span v-if="steps[0].done" class="sr-only"> {{ t('completed') }}</span></i> {{ steps[0].title }} <router-link to="/providers">{{ t('providersLabel') }}</router-link></h3>
+            <p v-if="!providers.length">{{ t('openProvidersToConnectAnAccount') }}</p>
             <template v-else>
-              <p>{{ selected?.category === 'cli' ? 'Local CLI detected. Sign in on this computer before testing.' : 'Select a model supported by your connected account.' }}</p>
-              <AppSelect v-model="provider" label="Provider" :options="providerOptions" />
-              <AppSelect v-model="model" v-if="selected?.ids.length" label="Model" :options="selected.ids" searchable />
-              <p v-else>No models listed. Check the provider settings.</p>
+              <p>{{ selected?.category === 'cli' ? t('localCLIDetectedSignInOn') : t('selectAModelSupportedByYour') }}</p>
+              <AppSelect v-model="provider" :label="t('provider')" :options="providerOptions" />
+              <AppSelect v-model="model" v-if="selected?.ids.length" :label="t('modelLabelTitle')" :options="selected.ids" searchable />
+              <p v-else>{{ t('noModelsListedCheckTheProvider') }}</p>
             </template>
           </section>
           <section id="key">
-            <h3><i :class="{ done: steps[1].done }">2<span v-if="steps[1].done" class="sr-only"> completed</span></i> {{ steps[1].title }} <router-link to="/keys">API Keys ↗</router-link></h3>
-            <p>This key lets your client access Code Proxy. Keep your provider credentials and tunnel token separate.</p>
+            <h3><i :class="{ done: steps[1].done }">2<span v-if="steps[1].done" class="sr-only"> {{ t('completed') }}</span></i> {{ steps[1].title }} <router-link to="/keys">{{ t('apiKeysLabel') }}</router-link></h3>
+            <p>{{ t('thisKeyLetsYourClientAccess') }}</p>
             <AppSelect v-model="keyId" v-if="keys.length" label="API Key" :options="keyOptions" />
             <details :open="!keys.length">
-              <summary>Create a new key</summary>
+              <summary>{{ t('createANewKey') }}</summary>
               <form class="flex gap-2 mt-3" @submit.prevent="create">
-                <input class="min-w-0 flex-1" v-model="name" placeholder="Key name, e.g. Laptop" aria-label="New key name" />
-                <button :disabled="!name.trim() || creating">Create key</button>
+                <input class="min-w-0 flex-1" v-model="name" :placeholder="t('keyNameEGLaptop')" :aria-label="t('newKeyName')" />
+                <button :disabled="!name.trim() || creating">{{ t('createKey') }}</button>
               </form>
             </details>
           </section>
           <section id="access">
-            <h3><i :class="{ done: steps[2].done }">3<span v-if="steps[2].done" class="sr-only"> completed</span></i> {{ steps[2].title }} <router-link :to="remote ? setup : '/tunnel'">Tunnel ↗</router-link></h3>
-            <p>Use Local on this computer. For remote clients, choose a tunnel. Selecting an option here leaves running services unchanged.</p>
-            <AppSelect v-model="access" label="Access method" :options="accessOptions" />
-            <p v-if="!url"><router-link :to="setup">Set up {{ method.name }} →</router-link> Return here once connected.</p>
-            <p v-if="access === 'cloudflare-quick'">Temporary URL. SSE streaming is unavailable.</p>
+            <h3><i :class="{ done: steps[2].done }">3<span v-if="steps[2].done" class="sr-only"> {{ t('completed') }}</span></i> {{ steps[2].title }} <router-link :to="remote ? setup : '/tunnel'">{{ t('tunnel') }}</router-link></h3>
+            <p>{{ t('useLocalOnThisComputerFor') }}</p>
+            <AppSelect v-model="access" :label="t('accessMethod')" :options="accessOptions" />
+            <p v-if="!url"><router-link :to="setup">{{ t('setUp') }} {{ method.name }} →</router-link> {{ t('returnHereOnceConnected') }}</p>
+            <p v-if="access === 'cloudflare-quick'">{{ t('temporaryURLSSEStreamingIsUnavailable') }}</p>
           </section>
         </div>
         <div class="panel min-w-0" id="client">
           <section>
-            <h3><i :class="{ done: steps[3].done }">4<span v-if="steps[3].done" class="sr-only"> completed</span></i> {{ steps[3].title }} </h3>
+            <h3><i :class="{ done: steps[3].done }">4<span v-if="steps[3].done" class="sr-only"> {{ t('completed') }}</span></i> {{ steps[3].title }} </h3>
             <p>Base URL</p>
             <CopySnippet v-if="url" :text="url + '/v1'" />
-            <p v-else>Connect the selected tunnel first.</p>
+            <p v-else>{{ t('connectTheSelectedTunnelFirst') }}</p>
             <div v-if="key" class="flex items-center justify-between gap-2 flex-wrap"><p>API Key · {{ key.name }} · ••••••••</p>
-              <button @click="copyKey">{{ copied ? 'Copied' : 'Copy key' }}</button></div>
-            <p v-else>Create or choose a key in step 2.</p>
-            <p>Model ID</p>
+              <button @click="copyKey">{{ copied ? t('copied') : t('copyKey') }}</button></div>
+            <p v-else>{{ t('createOrChooseAKeyIn') }}</p>
+            <p>{{ t('modelID') }}</p>
             <CopySnippet v-if="model" :text="model" />
-            <p v-else>Choose a model in step 1.</p>
+            <p v-else>{{ t('chooseAModelInStep1') }}</p>
           </section>
           <section>
-            <h3>Verify your setup</h3>
-            <p>Connection checks list models. Chat and SSE each send one “Reply only with PONG” request and may use quota.</p>
+            <h3>{{ t('verifyYourSetup') }}</h3>
+            <p>{{ t('connectionChecksListModelsChatAnd') }}</p>
             <div class="flex gap-2 flex-wrap">
               <template v-for="(label,kind) in checks" :key="kind">
-                <button v-if="kind !== 'sse' || access !== 'cloudflare-quick'" :class="{ primary: kind === 'models' }" :disabled="!ready || !!pending" @click="test(kind)">{{ pending === kind ? 'Testing…' : label }}</button>
+                <button v-if="kind !== 'sse' || access !== 'cloudflare-quick'" :class="{ primary: kind === 'models' }" :disabled="!ready || !!pending" @click="test(kind)">{{ pending === kind ? t('testing') : t(label) }}</button>
               </template>
             </div>
             <div aria-live="polite">
-              <p v-for="(result, kind) in results" :key="kind" :class="result.ok ? 'done' : 'failure'">{{ result.ok ? '✓' : '×' }} {{ checks[kind] }} · {{ result.message }}</p>
+              <p v-for="(result, kind) in results" :key="kind" :class="result.ok ? 'done' : 'failure'">{{ result.ok ? '✓' : '×' }} {{ t(checks[kind]) }} · {{ serverMessage(result.message) }}</p>
             </div>
-            <p v-if="ready && !passed">Run Test chat or Test SSE to confirm the model responds.</p>
+            <p v-if="ready && !passed">{{ t('runTestChatOrTestSSE') }}</p>
           </section>
         </div>
       </div>

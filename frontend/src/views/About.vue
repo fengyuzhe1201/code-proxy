@@ -1,5 +1,8 @@
 <script setup>
 import PageHeader from '../components/PageHeader.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({ theme: String })
 
@@ -8,7 +11,7 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
 
 <template>
   <div>
-    <PageHeader title="About" :description="`Code Proxy ${version}`" />
+    <PageHeader :title="t('about')" :description="`Code Proxy ${version}`" />
 
     <div class="grid gap-6 xl:grid-cols-2">
       <!-- Project -->
@@ -19,32 +22,30 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
           </div>
           <div>
             <h3 class="text-lg font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Code Proxy</h3>
-            <p class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ version }} &middot; MIT License</p>
+            <p class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ version }} {{ t('mitLicense') }}</p>
           </div>
         </div>
         <p class="text-sm leading-relaxed" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
-          A unified proxy that lets you use Claude Code, OpenAI Codex, Gemini and other AI coding agents
-          through any OpenAI-compatible client — like Cursor, VS Code, or any tool that speaks the OpenAI API.
-          Route CLI subscriptions and API keys through a single endpoint, track usage, and manage access for your team.
+          {{ t('aUnifiedProxyThatLetsYou') }}
         </p>
       </div>
 
       <section class="border rounded-xl p-6 space-y-3 text-sm"
                :class="props.theme === 'light' ? 'bg-white border-gray-200 text-gray-700' : 'bg-zinc-900 border-zinc-800 text-gray-300'">
-        <h3 class="font-semibold uppercase tracking-wider">Project credits</h3>
-        <p>Original author · <a class="underline" href="https://github.com/rodrigorodriguescosta/code-proxy">Rodrigo Rodrigues</a></p>
-        <p>Independent fork maintained by <a class="underline" href="https://github.com/fengyuzhe1201/code-proxy">fengyuzhe1201</a></p>
+        <h3 class="font-semibold uppercase tracking-wider">{{ t('projectCredits') }}</h3>
+        <p>{{ t('originalAuthor') }} <a class="underline" href="https://github.com/rodrigorodriguescosta/code-proxy">Rodrigo Rodrigues</a></p>
+        <p>{{ t('independentForkMaintainedBy') }} <a class="underline" href="https://github.com/fengyuzhe1201/code-proxy">fengyuzhe1201</a></p>
         <div class="flex flex-wrap gap-4 text-blue-500">
-          <a href="https://github.com/fengyuzhe1201/code-proxy/releases">Releases</a>
-          <a href="https://github.com/fengyuzhe1201/code-proxy/blob/main/LICENSE">MIT license</a>
-          <a href="/frontend-licenses.md">Frontend licenses</a>
+          <a href="https://github.com/fengyuzhe1201/code-proxy/releases">{{ t('releases') }}</a>
+          <a href="https://github.com/fengyuzhe1201/code-proxy/blob/main/LICENSE">{{ t('mitLicenseLabel') }}</a>
+          <a href="/frontend-licenses.md">{{ t('frontendLicenses') }}</a>
         </div>
       </section>
 
       <!-- Important Notes -->
       <div class="xl:col-span-2 dashboard-card p-6">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-4"
-            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Important Notes</h3>
+            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('importantNotes') }}</h3>
 
         <div class="space-y-4">
           <!-- Cursor localhost warning -->
@@ -54,12 +55,11 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
                  : 'bg-amber-500/5 border-amber-500/20'">
             <p class="text-sm font-semibold mb-1.5"
                :class="props.theme === 'light' ? 'text-amber-800' : 'text-amber-400'">
-              Cursor does not support localhost
+              {{ t('cursorDoesNotSupportLocalhost') }}
             </p>
             <p class="text-xs leading-relaxed"
                :class="props.theme === 'light' ? 'text-amber-700' : 'text-amber-300/80'">
-              Cursor requires a <strong>public URL</strong> for the OpenAI Base URL — <code class="font-mono">http://localhost:3456</code> will not work.
-              Use the API-only Tunnel page. Keep the dashboard port private.
+              {{ t('cursorRequiresA') }} <strong>{{ t('publicURL') }}</strong> {{ t('forTheOpenAIBaseURL') }} <code class="font-mono">http://localhost:3456</code> {{ t('willNotWorkUseTheAPI') }}
             </p>
           </div>
 
@@ -70,26 +70,23 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
                  : 'bg-blue-500/5 border-blue-500/20'">
             <p class="text-sm font-semibold mb-1.5"
                :class="props.theme === 'light' ? 'text-blue-800' : 'text-blue-400'">
-              Cloudflare Quick Tunnel URLs change on every restart
+              {{ t('cloudflareQuickTunnelURLsChangeOn') }}
             </p>
             <p class="text-xs leading-relaxed mb-2"
                :class="props.theme === 'light' ? 'text-blue-700' : 'text-blue-300/80'">
-              The built-in Cloudflare "Quick Tunnel" generates a random <code class="font-mono">*.trycloudflare.com</code> URL
-              that changes every time you restart the tunnel. This means you'll have to update Cursor's settings each time.
+              {{ t('theBuiltInCloudflareQuickTunnel') }} <code class="font-mono">*.trycloudflare.com</code> {{ t('urlThatChangesEveryTimeYou') }}
             </p>
             <p class="text-xs font-semibold mb-1"
                :class="props.theme === 'light' ? 'text-blue-800' : 'text-blue-300'">
-              Solutions for a fixed URL:
+              {{ t('solutionsForAFixedURL') }}
             </p>
             <ul class="text-xs space-y-1.5 list-disc list-inside"
                 :class="props.theme === 'light' ? 'text-blue-700' : 'text-blue-300/80'">
               <li>
-                <strong>Cloudflare Named Tunnel</strong> — create a tunnel in
-                <a href="https://one.dash.cloudflare.com" target="_blank" class="underline">Cloudflare Zero Trust</a>,
-                point it to your custom domain (e.g. <code class="font-mono">proxy.yourdomain.com</code>),
-                and paste the token in the <router-link to="/tunnel" class="underline">Tunnel settings</router-link>
+                <strong>Cloudflare Named Tunnel</strong> {{ t('createATunnelIn') }}
+                <a href="https://one.dash.cloudflare.com" target="_blank" class="underline">Cloudflare Zero Trust</a>{{ t('pointItToYourCustomDomain') }} <code class="font-mono">proxy.yourdomain.com</code>{{ t('andPasteTheTokenInThe') }} <router-link to="/tunnel" class="underline">{{ t('tunnelSettings') }}</router-link>
               </li>
-              <li>Use ngrok with an assigned domain or enable Tailscale Funnel on this device.</li>
+              <li>{{ t('useNgrokWithAnAssignedDomain') }}</li>
             </ul>
           </div>
 
@@ -100,13 +97,11 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
                  : 'bg-zinc-900/50 border-zinc-800/50'">
             <p class="text-sm font-semibold mb-1.5"
                :class="props.theme === 'light' ? 'text-gray-800' : 'text-gray-300'">
-              CLI providers require the CLI tool installed
+              {{ t('cliProvidersRequireTheCLITool') }}
             </p>
             <p class="text-xs leading-relaxed"
                :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-              For <code class="font-mono">cc/*</code> models you need <code class="font-mono">claude</code> CLI installed and authenticated.
-              For <code class="font-mono">codex/*</code> models you need <code class="font-mono">codex</code> CLI.
-              API providers (<code class="font-mono">anthropic/*</code>, <code class="font-mono">openai/*</code>, etc.) only need an API key or OAuth — no CLI required.
+              {{ t('for') }} <code class="font-mono">cc/*</code> {{ t('modelsYouNeed') }} <code class="font-mono">claude</code> {{ t('cliInstalledAndAuthenticatedFor') }} <code class="font-mono">codex/*</code> {{ t('modelsYouNeed') }} <code class="font-mono">codex</code> {{ t('cliAPIProviders') }}<code class="font-mono">anthropic/*</code>, <code class="font-mono">openai/*</code>{{ t('etcOnlyNeedAnAPIKey') }}
             </p>
           </div>
         </div>
@@ -115,7 +110,7 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
       <!-- Tech Stack -->
       <div class="xl:col-span-2 dashboard-card p-6">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-3"
-            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Built With</h3>
+            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('builtWith') }}</h3>
         <div class="flex flex-wrap gap-2">
           <span v-for="tech in ['Go', 'Vue 3', 'Tailwind CSS', 'SQLite', 'Cloudflare Tunnel', 'OpenAI API']"
                 :key="tech"
