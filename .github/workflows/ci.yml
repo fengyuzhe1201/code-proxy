@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build & Test
@@ -40,4 +43,4 @@ jobs:
 
       - name: Test
         working-directory: backend
-        run: go test ./...
+        run: go test ./... && go vet ./...

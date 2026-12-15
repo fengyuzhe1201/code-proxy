@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, setDashboardToken } from './api.js'
 
+const version = import.meta.env.VITE_APP_VERSION || 'dev'
 const route = useRoute()
 
 // Theme
@@ -96,7 +97,7 @@ const nav = [
             <img src="/favicon.svg" alt="CP" class="w-7 h-7 rounded-lg" />
             <div>
               <h1 class="text-sm font-bold leading-tight" :class="theme === 'light' ? 'text-gray-900' : 'text-white'">Code Proxy</h1>
-              <p class="text-[10px]" :class="theme === 'light' ? 'text-gray-400' : 'text-gray-500'">v1.0.0</p>
+              <p class="text-[10px]" :class="theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ version }}</p>
             </div>
           </div>
           <button @click="toggleTheme"

@@ -102,51 +102,33 @@ Code Proxy sends requests directly to the provider's HTTP API:
 
 ## Installation
 
+### Download a release
+
+Download a ZIP and `SHA256SUMS` from the [fork releases](https://github.com/fengyuzhe1201/code-proxy/releases/latest). Choose `darwin-arm64` for Apple Silicon, `darwin-amd64` for Intel Macs, `linux-amd64` or `linux-arm64` for Linux, or `windows-amd64` for Windows x64.
+
+Compare the ZIP's SHA-256 with the matching entry before extracting. Use `shasum -a 256 FILE.zip` on macOS, `sha256sum FILE.zip` on Linux or `Get-FileHash FILE.zip -Algorithm SHA256` in PowerShell. The binaries are unsigned.
+
+Run `./code-proxy` on macOS or Linux, or `.\code-proxy.exe` in PowerShell. Open [Quick Start](http://127.0.0.1:3456/) to choose a provider, model, API key and access method. Run the binary with `--version` to check the installed version. Install any required provider CLIs or tunnel connectors separately.
+
 ### From source
 
+Use Node.js 22, npm and the Go toolchain specified by `backend/go.mod`. The frontend must be built before the backend embeds it.
+
 ```bash
-git clone https://github.com/rodrigorodriguescosta/code-proxy.git
+git clone https://github.com/fengyuzhe1201/code-proxy.git
 cd code-proxy
-go build -o code-proxy .
+(cd frontend && npm ci && npm run build)
+(cd backend && go build -o ../code-proxy .)
 ./code-proxy
-```
-
-### Using `go install`
-
-```bash
-go install github.com/rodrigorodriguescosta/code-proxy@latest
-code-proxy
-```
-
-### Download binary
-
-Grab the latest release for your platform from [Releases](https://github.com/rodrigorodriguescosta/code-proxy/releases).
-
-```bash
-# Linux/macOS
-chmod +x code-proxy
-./code-proxy
-
-# Or move to your PATH
-sudo mv code-proxy /usr/local/bin/
 ```
 
 ### Deploy on a VPS
 
-Code Proxy is a single binary with an embedded SQLite database — no external dependencies.
+Keep port 3456 private. The server listens on all interfaces by default. Restrict access using the host firewall before starting the service. Use an SSH tunnel to administer the dashboard and publish only the dedicated API listener.
 
 ```bash
-# 1. Download
-wget https://github.com/rodrigorodriguescosta/code-proxy/releases/latest/download/code-proxy-linux-amd64
-chmod +x code-proxy-linux-amd64
-
-# 2. Configure (optional)
-export PORT=3456
-export DATA_DIR=/var/lib/code-proxy
-export PROXY_REQUIRE_API_KEY=true
-
-# 3. Run
-./code-proxy-linux-amd64
+# After verifying and extracting the Linux archive
+sudo install -m 755 code-proxy /usr/local/bin/code-proxy
 ```
 
 #### Systemd service (recommended for VPS)
@@ -163,7 +145,6 @@ User=code-proxy
 ExecStart=/usr/local/bin/code-proxy
 Environment=PORT=3456
 Environment=DATA_DIR=/var/lib/code-proxy
-Environment=PROXY_REQUIRE_API_KEY=true
 Restart=always
 
 [Install]
@@ -203,9 +184,9 @@ The last enabled mode resumes when Code Proxy restarts. Switching stops the prev
    ```bash
    code-proxy
    ```
-2. Open the dashboard at `http://localhost:3456` and connect your accounts (OAuth or API key)
+2. Open Quick Start at `http://localhost:3456` and choose a provider and API key.
 3. Enable a tunnel (Dashboard → Tunnel) or deploy on a VPS to get a public URL
-4. In Cursor → Settings → Models → OpenAI API Key: enter any value (or a Code Proxy API key if you enabled `require_api_key`)
+4. In Cursor → Settings → Models → OpenAI API Key: enter an active Code Proxy API key. Public tunnels always require one.
 5. Set the Base URL to `https://your-public-url/v1`
 6. Pick a model — use the prefix to choose the provider:
 
@@ -266,13 +247,14 @@ Track requests, input/output token consumption, and estimated cost — broken do
 | **Account Usage** | Per-account consumption breakdown across all providers |
 | **Logs** | Full request history with model, tokens, cost, and duration |
 | **API Keys** | Create, toggle, and revoke access keys; set usage quotas |
+| **Quick Start** | Choose a model, create a key and verify local or public chat and SSE |
 | **Tunnel** | Manage ngrok, Cloudflare Quick or Named, and Tailscale Funnel |
 | **Settings** | Default model, dashboard password, require API key toggle |
 | **Export / Import** | Export all configuration and accounts to JSON; restore on a new machine |
 
 ## Configuration
 
-All settings are via environment variables:
+Create an active key and enable the API key requirement on the API Keys page. Public tunnels always require authentication. The following environment variables configure the server.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -281,7 +263,6 @@ All settings are via environment variables:
 | `CLAUDE_MODEL` | `sonnet` | Default model when none specified |
 | `WORK_DIR` | current dir | Working directory for CLI agents |
 | `PROXY_API_KEY` | — | Comma-separated fallback API keys |
-| `PROXY_REQUIRE_API_KEY` | `false` | Require API key for all requests |
 | `USE_ACP` | `false` | Use ACP protocol instead of CLI exec |
 | `ACP_COMMAND` | — | Path to ACP subprocess binary |
 
@@ -344,10 +325,15 @@ For **OAuth Provider** mode (`cc/`, `openai/`, `gemini/`), just connect your acc
 
 For **API Key** mode, you just need an API key from the provider.
 
-## Author
+## Releases
 
-Created by **Rodrigo Rodrigues** ([@rodrigorodriguescosta](https://github.com/rodrigorodriguescosta)).
+Branch pushes and pull requests run CI. To publish a stable release, push a new `vMAJOR.MINOR.PATCH` tag on a tested commit. The release workflow tests the code and builds five ZIPs with their licenses and a shared SHA-256 manifest. To reproduce the packaging locally after `npm ci` in `frontend`, run `python3 scripts/release.py v1.1.0` from the repository root. Untagged development builds display `dev`.
+
+## Credits
+
+- Original author · [Rodrigo Rodrigues](https://github.com/rodrigorodriguescosta)
+- Independent fork maintained by [fengyuzhe1201](https://github.com/fengyuzhe1201)
 
 ## License
 
-MIT
+[MIT](LICENSE). The [upstream v1.0.2 README](https://github.com/rodrigorodriguescosta/code-proxy/blob/v1.0.2/README.md#license) declares MIT. This fork supplies the full license text and credits the original author and contributors. Release archives include third-party notices. Provider names and logos belong to their respective owners.

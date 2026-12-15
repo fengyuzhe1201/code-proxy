@@ -2,94 +2,59 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
+    tags: ['v*.*.*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Create Release
+  build:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Get latest tag
-        id: get_tag
-        run: |
-          LATEST_TAG=$(git tag --sort=-v:refname | head -n 1)
-          if [ -z "$LATEST_TAG" ]; then
-            NEW_TAG="v1.0.0"
-          else
-            MAJOR=$(echo "$LATEST_TAG" | sed 's/v//' | cut -d. -f1)
-            MINOR=$(echo "$LATEST_TAG" | sed 's/v//' | cut -d. -f2)
-            PATCH=$(echo "$LATEST_TAG" | sed 's/v//' | cut -d. -f3)
-            NEW_PATCH=$((PATCH + 1))
-            NEW_TAG="v${MAJOR}.${MINOR}.${NEW_PATCH}"
-          fi
-          echo "new_tag=$NEW_TAG" >> $GITHUB_OUTPUT
-          echo "latest_tag=$LATEST_TAG" >> $GITHUB_OUTPUT
-          echo "New tag: $NEW_TAG (previous: ${LATEST_TAG:-none})"
-
-      - name: Generate changelog
-        id: changelog
-        run: |
-          LATEST_TAG="${{ steps.get_tag.outputs.latest_tag }}"
-          if [ -z "$LATEST_TAG" ]; then
-            LOG=$(git log --oneline --no-decorate | head -20)
-          else
-            LOG=$(git log "${LATEST_TAG}..HEAD" --oneline --no-decorate)
-          fi
-          echo "log<<EOF" >> $GITHUB_OUTPUT
-          echo "$LOG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
-      - name: Create tag
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag ${{ steps.get_tag.outputs.new_tag }}
-          git push origin ${{ steps.get_tag.outputs.new_tag }}
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Build frontend
-        working-directory: frontend
-        run: npm ci && npm run build
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          cache: true
           cache-dependency-path: backend/go.sum
-
-      - name: Build binaries
-        working-directory: backend
+      - run: npm ci
+        working-directory: frontend
+      - name: Build, test and verify release archives
         run: |
-          mkdir -p ../dist
-          GOOS=linux   GOARCH=amd64 go build -o ../dist/code-proxy-linux-amd64   .
-          GOOS=linux   GOARCH=arm64 go build -o ../dist/code-proxy-linux-arm64   .
-          GOOS=darwin  GOARCH=amd64 go build -o ../dist/code-proxy-darwin-amd64  .
-          GOOS=darwin  GOARCH=arm64 go build -o ../dist/code-proxy-darwin-arm64  .
-          GOOS=windows GOARCH=amd64 go build -o ../dist/code-proxy-windows-amd64.exe .
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+          python3 scripts/release.py "$GITHUB_REF_NAME"
+          cd dist
+          sha256sum -c SHA256SUMS
+          unzip -q code-proxy-linux-amd64.zip code-proxy
+          test "$(./code-proxy --version)" = "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.get_tag.outputs.new_tag }}
-          name: Release ${{ steps.get_tag.outputs.new_tag }}
-          body: |
-            ## Changes in this release
+          name: release
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
 
-            ${{ steps.changelog.outputs.log }}
-          files: dist/*
-          draft: false
-          prerelease: false
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Code Proxy $GITHUB_REF_NAME" --generate-notes \
+            --notes "Independent fork of rodrigorodriguescosta/code-proxy. This fork adds Codex CLI model discovery, Quick Start, chat and SSE checks, ngrok, Cloudflare Quick and Named tunnels, and Tailscale Funnel. Download the ZIP for your operating system and architecture, verify it against SHA256SUMS and extract it. Start Code Proxy and open http://127.0.0.1:3456 for Quick Start. Each archive includes the MIT license and third-party notices." \
+            *.zip SHA256SUMS

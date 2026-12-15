@@ -1,7 +1,7 @@
 <script setup>
 const props = defineProps({ theme: String })
 
-const version = 'v1.0.0'
+const version = import.meta.env.VITE_APP_VERSION || 'dev'
 </script>
 
 <template>
@@ -33,40 +33,17 @@ const version = 'v1.0.0'
         </p>
       </div>
 
-      <!-- Developer -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-        <h3 class="text-sm font-semibold uppercase tracking-wider mb-4"
-            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Developer</h3>
-        <div class="flex items-start gap-4">
-          <img src="https://github.com/rodrigorodriguescosta.png" alt="Rodrigo Rodrigues"
-               class="w-14 h-14 rounded-full ring-2 ring-blue-500/30" />
-          <div>
-            <p class="text-sm font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Rodrigo Rodrigues</p>
-            <p class="text-xs mt-0.5" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-              Software Engineer &middot; Full-stack Go + Vue.js
-            </p>
-            <p class="text-xs mt-2 leading-relaxed" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-              Creator of Code Proxy and Sigeflex ERP. Building tools that make AI coding agents
-              accessible and manageable for development teams.
-            </p>
-            <div class="flex gap-3 mt-3">
-              <a href="https://github.com/rodrigorodriguescosta" target="_blank"
-                 class="text-xs flex items-center gap-1.5 transition-colors"
-                 :class="props.theme === 'light' ? 'text-gray-500 hover:text-gray-900' : 'text-gray-400 hover:text-white'">
-                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-                GitHub
-              </a>
-              <a href="https://github.com/rodrigorodriguescosta/code-proxy" target="_blank"
-                 class="text-xs flex items-center gap-1.5 transition-colors"
-                 :class="props.theme === 'light' ? 'text-gray-500 hover:text-gray-900' : 'text-gray-400 hover:text-white'">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-                Source Code
-              </a>
-            </div>
-          </div>
+      <section class="border rounded-xl p-6 space-y-3 text-sm"
+               :class="props.theme === 'light' ? 'bg-white border-gray-200 text-gray-700' : 'bg-zinc-900 border-zinc-800 text-gray-300'">
+        <h3 class="font-semibold uppercase tracking-wider">Project credits</h3>
+        <p>Original author · <a class="underline" href="https://github.com/rodrigorodriguescosta/code-proxy">Rodrigo Rodrigues</a></p>
+        <p>Independent fork maintained by <a class="underline" href="https://github.com/fengyuzhe1201/code-proxy">fengyuzhe1201</a></p>
+        <div class="flex flex-wrap gap-4 text-blue-500">
+          <a href="https://github.com/fengyuzhe1201/code-proxy/releases">Releases</a>
+          <a href="https://github.com/fengyuzhe1201/code-proxy/blob/main/LICENSE">MIT license</a>
+          <a href="/frontend-licenses.md">Frontend licenses</a>
         </div>
-      </div>
+      </section>
 
       <!-- Important Notes -->
       <div class="border rounded-xl p-6"
@@ -87,7 +64,7 @@ const version = 'v1.0.0'
             <p class="text-xs leading-relaxed"
                :class="props.theme === 'light' ? 'text-amber-700' : 'text-amber-300/80'">
               Cursor requires a <strong>public URL</strong> for the OpenAI Base URL — <code class="font-mono">http://localhost:3456</code> will not work.
-              You need to expose Code Proxy via a <strong>public IP</strong> (VPS) or a <strong>tunnel</strong> (Cloudflare, ngrok, etc).
+              Use the API-only Tunnel page. Keep the dashboard port private.
             </p>
           </div>
 
@@ -117,12 +94,7 @@ const version = 'v1.0.0'
                 point it to your custom domain (e.g. <code class="font-mono">proxy.yourdomain.com</code>),
                 and paste the token in the <router-link to="/tunnel" class="underline">Tunnel settings</router-link>
               </li>
-              <li>
-                <strong>VPS with public IP</strong> — deploy on a server with a fixed IP and optionally add a domain with DNS
-              </li>
-              <li>
-                <strong>Reverse proxy</strong> — use nginx/caddy on a VPS pointing to your local tunnel or port-forwarded machine
-              </li>
+              <li>Use ngrok with an assigned domain or enable Tailscale Funnel on this device.</li>
             </ul>
           </div>
 

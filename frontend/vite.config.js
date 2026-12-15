@@ -7,6 +7,7 @@ export default defineConfig({
   build: {
     outDir: '../backend/embed/dist',
     emptyOutDir: true,
+    license: { fileName: 'frontend-licenses.md' },
     // Go skips nested files starting with an underscore, including Vue's shared helper.
     rollupOptions: { output: { chunkFileNames: 'assets/chunk-[name]-[hash].js' } },
   },
