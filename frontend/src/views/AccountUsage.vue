@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 import PeriodSelector from '../components/PeriodSelector.vue'
 import BarChart from '../components/BarChart.vue'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -188,18 +189,9 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">
-          Account Usage
-        </h2>
-        <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-          Tokens, estimated cost, and subscription quotas
-        </p>
-      </div>
-
+    <PageHeader title="Account Usage" description="Tokens, estimated cost, and subscription quotas">
       <PeriodSelector v-model="period" @change="load" />
-    </div>
+    </PageHeader>
 
     <div v-if="loading" class="text-gray-500">Loading...</div>
 
@@ -219,8 +211,7 @@ onUnmounted(() => {
 
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           <div v-for="a in quotaAccounts" :key="'quota-' + a.id"
-               class="border rounded-xl p-4"
-               :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+               class="dashboard-card p-4">
             <!-- Provider header -->
             <div class="flex items-center justify-between mb-3">
               <div class="flex items-center gap-2.5">
@@ -320,8 +311,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Chart -->
-      <div v-if="accounts.length" class="border rounded-xl p-5"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div v-if="accounts.length" class="dashboard-card p-5">
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-sm font-semibold uppercase tracking-wider"
               :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Usage by Account</h3>
@@ -340,8 +330,7 @@ onUnmounted(() => {
 
       <!-- Table -->
       <div
-        class="border rounded-xl p-5"
-        :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'"
+        class="dashboard-card p-5"
       >
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-3"
             :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Details</h3>
@@ -384,7 +373,7 @@ onUnmounted(() => {
             <span class="text-right" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
               {{ fmtCost(a.estimated_cost) }}
             </span>
-            <span class="text-right" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
+            <span class="text-right text-gray-500">
               {{ timeAgo(a.last_used_at) }}
             </span>
           </div>

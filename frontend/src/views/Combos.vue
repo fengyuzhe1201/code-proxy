@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import AppSelect from '../components/AppSelect.vue'
 import { providerModels } from '../models.js'
 import { api } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -154,14 +155,7 @@ onMounted(load)
 
 <template>
   <div>
-    <!-- Header -->
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Combos</h2>
-        <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-          Model combos with fallback support
-        </p>
-      </div>
+    <PageHeader title="Combos" description="Model combos with fallback support">
       <button @click="openCreate"
               class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -169,7 +163,7 @@ onMounted(load)
         </svg>
         Create Combo
       </button>
-    </div>
+    </PageHeader>
 
     <!-- Loading -->
     <div v-if="loading" class="text-center py-12"
@@ -179,8 +173,7 @@ onMounted(load)
 
     <!-- Empty State -->
     <div v-else-if="combos.length === 0"
-         class="text-center py-16 border rounded-xl"
-         :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+         class="text-center py-16 dashboard-card">
       <div class="inline-flex items-center justify-center w-16 h-16 rounded-full mb-4"
            :class="props.theme === 'light' ? 'bg-blue-50' : 'bg-blue-500/10'">
         <svg class="w-8 h-8 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">

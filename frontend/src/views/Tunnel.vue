@@ -4,6 +4,7 @@ import CopySnippet from '../components/CopySnippet.vue'
 import TunnelGuide from '../components/TunnelGuide.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 import { modes } from '../tunnels.js'
 
@@ -69,11 +70,8 @@ onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
-  <div class="tunnels max-w-4xl space-y-5" :class="{ light: theme === 'light' }">
-    <header>
-      <h2 class="text-2xl font-bold">Tunnels</h2>
-      <p class="muted mt-1">Connect remote clients to your local OpenAI-compatible API.</p>
-    </header>
+  <div class="tunnels space-y-6" :class="{ light: theme === 'light' }">
+    <PageHeader title="Tunnels" description="Connect remote clients to your local OpenAI-compatible API." />
     <p v-if="offline" role="alert" class="warn">Cannot reach Code Proxy. Checking again in a few seconds.</p>
     <p v-else-if="!current" class="muted">Loading tunnel settings…</p>
     <template v-if="current && !offline">

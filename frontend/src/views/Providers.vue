@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -353,15 +354,7 @@ onMounted(load)
 
 <template>
   <div>
-    <!-- Header -->
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Providers</h2>
-        <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-          Manage AI providers and connected accounts
-        </p>
-      </div>
-    </div>
+    <PageHeader title="Providers" description="Manage AI providers and connected accounts" />
 
     <div v-if="loading" class="text-gray-500 text-center py-8">Loading...</div>
 

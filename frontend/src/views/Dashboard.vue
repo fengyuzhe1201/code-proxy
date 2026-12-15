@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
 import PeriodSelector from '../components/PeriodSelector.vue'
 import BarChart from '../components/BarChart.vue'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 const stats = ref(null)
@@ -116,41 +117,30 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Usage & Analytics</h2>
-        <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-          API usage, token consumption, and request logs
-        </p>
-      </div>
-      <!-- Period selector -->
+    <PageHeader title="Usage &amp; Analytics" description="API usage, token consumption, and request logs">
       <PeriodSelector v-model="period" @change="load" />
-    </div>
+    </PageHeader>
 
     <div v-if="loading" class="text-gray-500">Loading...</div>
 
     <template v-else-if="stats">
       <!-- Stats Cards -->
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div class="border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-          <p class="text-xs uppercase tracking-wider font-medium" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">Total Requests</p>
+        <div class="dashboard-card p-5">
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Total Requests</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtNum(stats.total_requests) }}</p>
           <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ fmtNum(stats.today_requests) }} today</p>
         </div>
-        <div class="border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-          <p class="text-xs uppercase tracking-wider font-medium" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">Input Tokens</p>
+        <div class="dashboard-card p-5">
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Input Tokens</p>
           <p class="text-3xl font-bold text-blue-400 mt-2">{{ fmtNum(stats.total_input_tokens) }}</p>
         </div>
-        <div class="border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-          <p class="text-xs uppercase tracking-wider font-medium" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">Output Tokens</p>
+        <div class="dashboard-card p-5">
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Output Tokens</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtNum(stats.total_output_tokens) }}</p>
         </div>
-        <div class="border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-          <p class="text-xs uppercase tracking-wider font-medium" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">Estimated Cost</p>
+        <div class="dashboard-card p-5">
+          <p class="text-xs uppercase tracking-wider font-medium text-gray-500">Estimated Cost</p>
           <p class="text-3xl font-bold mt-2" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ fmtCost(stats.estimated_cost) }}</p>
           <p class="text-xs mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">Estimate, not actual billing</p>
         </div>
@@ -171,16 +161,14 @@ onMounted(load)
         <!-- Left column -->
         <div class="lg:col-span-2 space-y-6">
           <!-- Top Models Chart -->
-          <div v-if="stats.top_models?.length" class="border rounded-xl p-5"
-               :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+          <div v-if="stats.top_models?.length" class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
                 :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Usage by Model</h3>
             <BarChart :items="modelChartItems" :theme="props.theme" :value-formatter="chartValueFmt" />
           </div>
 
           <!-- Per API Key Chart + Detail -->
-          <div v-if="stats.per_key?.length" class="border rounded-xl p-5"
-               :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+          <div v-if="stats.per_key?.length" class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
                 :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Usage by API Key</h3>
             <BarChart :items="keyChartItems" :theme="props.theme" :value-formatter="chartValueFmt" />
@@ -215,8 +203,7 @@ onMounted(load)
           </div>
 
           <!-- Quick Start -->
-          <div class="border rounded-xl p-5"
-               :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+          <div class="dashboard-card p-5">
             <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider"
                 :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Quick Start</h3>
             <div class="rounded-lg p-4 font-mono text-sm space-y-1"
@@ -232,8 +219,7 @@ onMounted(load)
         </div>
 
         <!-- Right column - Recent Requests -->
-        <div class="border rounded-xl p-5 h-fit"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+        <div class="dashboard-card p-5 h-fit">
           <h3 class="text-sm font-semibold mb-4 uppercase tracking-wider"
               :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Recent Requests</h3>
           <div>
@@ -250,7 +236,7 @@ onMounted(load)
                 <div class="min-w-0">
                   <span class="font-mono truncate block" :class="props.theme === 'light' ? 'text-gray-800' : 'text-white'">{{ r.model }}</span>
                   <span v-if="r.key_name" class="text-[10px] block font-mono" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ r.key_name }}</span>
-                  <span v-if="r.key_masked" class="text-[10px] block font-mono" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">{{ r.key_masked }}</span>
+                  <span v-if="r.key_masked" class="text-[10px] block font-mono text-gray-500">{{ r.key_masked }}</span>
                 </div>
                 <span class="text-right whitespace-nowrap">
                   <span class="text-blue-400">{{ fmtNum(r.input_tokens) }}</span>

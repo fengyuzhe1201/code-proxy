@@ -6,6 +6,7 @@ import { modes } from '../tunnels.js'
 import AppSelect from '../components/AppSelect.vue'
 import CopySnippet from '../components/CopySnippet.vue'
 import ClientGuide from '../components/ClientGuide.vue'
+import PageHeader from '../components/PageHeader.vue'
 
 defineProps({ theme: String })
 const providers = ref([]), keys = ref([]), tunnel = ref(null)
@@ -124,13 +125,10 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer); controller?.a
 </script>
 
 <template>
-  <div class="start max-w-6xl space-y-5" :class="{ light: theme === 'light' }">
-    <header class="flex items-center gap-4 flex-wrap">
-      <div class="flex-1"><h2 class="text-2xl font-bold">Quick Start</h2>
-        <p>Set up your first model request, then copy the settings into your client.</p>
-      </div>
+  <div class="start space-y-6" :class="{ light: theme === 'light' }">
+    <PageHeader title="Quick Start" description="Set up your first model request, then copy the settings into your client.">
       <button :disabled="loading || !!pending || creating" @click="load">Refresh</button>
-    </header>
+    </PageHeader>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="loading">Checking your setup…</p>
     <template v-else>
@@ -146,7 +144,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer); controller?.a
         <strong class="ml-auto">{{ progress }} / {{ steps.length }} steps</strong>
         <router-link to="/logs">View logs ↗</router-link>
       </div>
-      <div class="grid gap-5 lg:grid-cols-2 items-start">
+      <div class="grid gap-6 lg:grid-cols-2 items-start">
         <div class="panel">
           <section id="provider">
             <h3><i :class="{ done: steps[0].done }">1<span v-if="steps[0].done" class="sr-only"> completed</span></i> {{ steps[0].title }} <router-link to="/providers">Providers ↗</router-link></h3>

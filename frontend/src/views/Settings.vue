@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api, setDashboardToken } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -114,19 +115,13 @@ onMounted(loadStatus)
 
 <template>
   <div>
-    <div class="mb-6">
-      <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Settings</h2>
-      <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-        Dashboard security and preferences
-      </p>
-    </div>
+    <PageHeader title="Settings" description="Dashboard security and preferences" />
 
     <div v-if="loading" class="text-gray-500">Loading...</div>
 
-    <template v-else>
+    <div v-else class="grid gap-6 xl:grid-cols-2">
       <!-- Dashboard Password -->
-      <div class="border rounded-xl p-6 max-w-lg"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div class="dashboard-card p-6 min-w-0">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-1"
             :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Dashboard Password</h3>
         <p class="text-xs mb-4" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
@@ -183,8 +178,7 @@ onMounted(loadStatus)
         </div>
       </div>
       <!-- Export / Import -->
-      <div class="border rounded-xl p-6 max-w-lg mt-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div class="dashboard-card p-6 min-w-0">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-1"
             :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Backup & Restore</h3>
         <p class="text-xs mb-4" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
@@ -242,6 +236,6 @@ onMounted(loadStatus)
         </div>
         <p v-if="importError" class="mt-2 text-red-400 text-xs">{{ importError }}</p>
       </div>
-    </template>
+    </div>
   </div>
 </template>

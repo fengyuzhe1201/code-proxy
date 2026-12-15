@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -65,16 +66,10 @@ onMounted(() => {
 
 <template>
   <div>
-    <div class="mb-6">
-      <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">API Keys</h2>
-      <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-        Manage access keys for the /v1/ API
-      </p>
-    </div>
+    <PageHeader title="API Keys" description="Manage access keys for the /v1/ API" />
 
     <!-- Require API Key toggle -->
-    <div v-if="!loadingSettings" class="border rounded-xl p-4 mb-6 flex items-center justify-between"
-         :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+    <div v-if="!loadingSettings" class="dashboard-card p-4 mb-6 flex items-center justify-between">
       <div>
         <p class="text-sm font-medium" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Require API Key</p>
         <p class="text-xs mt-0.5" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
@@ -90,8 +85,7 @@ onMounted(() => {
     </div>
 
     <!-- Create Key -->
-    <div class="border rounded-xl p-5 mb-6"
-         :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+    <div class="dashboard-card p-5 mb-6">
       <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider"
           :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Create New Key</h3>
       <div class="flex gap-3">
@@ -118,8 +112,7 @@ onMounted(() => {
       </div>
 
       <div v-for="key in keys" :key="key.id"
-           class="border rounded-xl p-4"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+           class="dashboard-card p-4">
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-2">
             <span class="text-sm font-medium" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ key.name }}</span>

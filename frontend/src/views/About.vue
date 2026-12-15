@@ -1,4 +1,6 @@
 <script setup>
+import PageHeader from '../components/PageHeader.vue'
+
 const props = defineProps({ theme: String })
 
 const version = import.meta.env.VITE_APP_VERSION || 'dev'
@@ -6,17 +8,11 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
 
 <template>
   <div>
-    <div class="mb-6">
-      <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">About</h2>
-      <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-        Code Proxy {{ version }}
-      </p>
-    </div>
+    <PageHeader title="About" :description="`Code Proxy ${version}`" />
 
-    <div class="space-y-6 max-w-2xl">
+    <div class="grid gap-6 xl:grid-cols-2">
       <!-- Project -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div class="dashboard-card p-6">
         <div class="flex items-center gap-3 mb-4">
           <div class="w-12 h-12 rounded-xl bg-blue-500/20 flex items-center justify-center">
             <span class="text-blue-400 text-lg font-bold">CP</span>
@@ -46,8 +42,7 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
       </section>
 
       <!-- Important Notes -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div class="xl:col-span-2 dashboard-card p-6">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-4"
             :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Important Notes</h3>
 
@@ -118,8 +113,7 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
       </div>
 
       <!-- Tech Stack -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+      <div class="xl:col-span-2 dashboard-card p-6">
         <h3 class="text-sm font-semibold uppercase tracking-wider mb-3"
             :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">Built With</h3>
         <div class="flex flex-wrap gap-2">

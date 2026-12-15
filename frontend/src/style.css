@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  scrollbar-gutter: stable;
   --cp-text: #fff;
   --cp-card-alt: #1e1e22;
   --surface: #18181b;
@@ -20,6 +21,15 @@
   --muted: #52525b;
   --accent: #1d4ed8;
   --ok: #047857;
+}
+
+@layer components {
+  .dashboard-card {
+    @apply rounded-xl border border-zinc-800/40 bg-zinc-900;
+  }
+  :root.light .dashboard-card {
+    @apply border-gray-200 bg-white;
+  }
 }
 
 @media (forced-colors: none) {

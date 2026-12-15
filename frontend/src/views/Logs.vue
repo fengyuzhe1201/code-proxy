@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps({ theme: String })
 
@@ -68,13 +69,7 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h2 class="text-2xl font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Request Logs</h2>
-        <p class="text-sm mt-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-500'">
-          Detailed history of all requests
-        </p>
-      </div>
+    <PageHeader title="Request Logs" description="Detailed history of all requests">
       <button @click="load"
               class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
               :class="props.theme === 'light'
@@ -82,10 +77,9 @@ onMounted(load)
                 : 'bg-zinc-900 hover:bg-zinc-800 text-gray-300'">
         Refresh
       </button>
-    </div>
+    </PageHeader>
 
-    <div class="border rounded-xl overflow-hidden"
-         :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
+    <div class="dashboard-card overflow-hidden">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b" :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
