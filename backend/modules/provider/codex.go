@@ -1,12 +1,13 @@
 package provider
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -21,10 +22,15 @@ func NewCodex(workDir string) *Codex {
 }
 
 func (c *Codex) Name() string      { return "codex-cli" }
-func (c *Codex) Category() string   { return "cli" }
-func (c *Codex) IsAvailable() bool  { return CLIBinaryAvailable("codex") }
+func (c *Codex) Category() string  { return "cli" }
+func (c *Codex) IsAvailable() bool { return CLIBinaryAvailable("codex") }
 
 func (c *Codex) Models() []Model {
+	// Both prefixes resolve to this same local CLI. Keep legacy IDs usable
+	// when Codex has not yet populated its per-account model cache.
+	if models := cachedCodexModels(); len(models) > 0 {
+		return models
+	}
 	return []Model{
 		// CLI models (local binary)
 		{ID: "cli-codex/5.3", Name: "GPT 5.3 Codex", OwnedBy: "openai"},
@@ -77,209 +83,87 @@ func (c *Codex) Models() []Model {
 	}
 }
 
+func cachedCodexModels() []Model {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		home = filepath.Join(userHome, ".codex")
+	}
+	data, err := os.ReadFile(filepath.Join(home, "models_cache.json"))
+	if err != nil {
+		return nil
+	}
+	var cache struct {
+		Models []struct {
+			Slug        string
+			DisplayName string `json:"display_name"`
+			Visibility  string
+		}
+	}
+	if json.Unmarshal(data, &cache) != nil {
+		return nil
+	}
+	var models []Model
+	seen := make(map[string]bool)
+	for _, m := range cache.Models {
+		if m.Visibility != "list" || m.Slug == "" || seen[m.Slug] {
+			continue
+		}
+		seen[m.Slug] = true
+		name := m.DisplayName
+		if name == "" {
+			name = m.Slug
+		}
+		for _, prefix := range []string{"cli-codex/", "codex/"} {
+			models = append(models, Model{ID: prefix + m.Slug, Name: name, OwnedBy: "openai"})
+		}
+	}
+	return models
+}
+
 func (c *Codex) Execute(ctx context.Context, req *Request) (<-chan Event, error) {
-	systemPrompt, userPrompt := ExtractPrompt(req.RawBody)
-	prompt := strings.TrimSpace(userPrompt)
-	if prompt == "" && strings.TrimSpace(systemPrompt) != "" {
-		// Some clients put the main instructions in the "system" role.
-		// Codex has no system/user split, so treat system prompt as the input.
-		prompt = strings.TrimSpace(systemPrompt)
-	} else if prompt != "" && strings.TrimSpace(systemPrompt) != "" {
-		// Combine both to preserve context.
-		prompt = systemPrompt + "\n\n" + prompt
+	system, user := ExtractPrompt(req.RawBody)
+	prompt := strings.TrimSpace(system + "\n\n" + user)
+	if prompt == "" {
+		return nil, errors.New("Codex requires a prompt")
 	}
-
 	model := req.Model
-	if model == "" {
-		model = "o4-mini"
-	}
-
-	cliModel := model
 	if len(model) > 0 && model[0] >= '0' && model[0] <= '9' {
-		cliModel = mapCodexCLIModel(model)
+		model = mapCodexCLIModel(model)
 	}
-
-	log.Printf("[CODEX] Prompt: %d chars", len(prompt))
-
-	if strings.TrimSpace(prompt) == "" {
-		// Avoid spawning codex with an empty prompt; return a meaningful error.
-		// Debug: help identify the incoming OpenAI payload shape.
-		var root map[string]any
-		if err := json.Unmarshal(req.RawBody, &root); err == nil {
-			log.Printf("[CODEX][DEBUG] ExtractPrompt empty: topLevelKeys=%v", keysOfMap(root))
-			if msgsVal, ok := root["messages"]; ok {
-				log.Printf("[CODEX][DEBUG] root.messages type=%T", msgsVal)
-				if msgsAny, ok := msgsVal.([]any); ok {
-					log.Printf("[CODEX][DEBUG] root.messages arrayLen=%d", len(msgsAny))
-				}
-			} else {
-				log.Printf("[CODEX][DEBUG] root.messages missing")
-			}
-			for _, k := range []string{"input", "prompt", "text"} {
-				if v, ok := root[k]; ok {
-					log.Printf("[CODEX][DEBUG] root.%s type=%T", k, v)
-				}
-			}
-
-			// If messages is a proper array, dump first few content shape fields.
-			if msgsAny, ok := root["messages"].([]any); ok {
-				for i, m := range msgsAny {
-					if i >= 3 {
-						break
-					}
-					mm, ok := m.(map[string]any)
-					if !ok {
-						continue
-					}
-					role, _ := mm["role"].(string)
-					content := mm["content"]
-					switch ct := content.(type) {
-					case string:
-						log.Printf("[CODEX][DEBUG] msg[%d] role=%s content=string len=%d", i, role, len(ct))
-					case []any:
-						log.Printf("[CODEX][DEBUG] msg[%d] role=%s content=array len=%d", i, role, len(ct))
-					case map[string]any:
-						log.Printf("[CODEX][DEBUG] msg[%d] role=%s content=object keys=%v", i, role, keysOfMap(ct))
-					default:
-						log.Printf("[CODEX][DEBUG] msg[%d] role=%s contentType=%T", i, role, content)
-					}
-				}
-			}
-		}
-
-		events := make(chan Event, 2)
-		go func() {
-			defer close(events)
-			events <- Event{Type: "text", Text: "(Codex prompt is empty - no instructions provided.)"}
-			events <- Event{Type: "done"}
-		}()
-		return events, nil
+	args := []string{"exec", "--sandbox", "read-only", "--ephemeral"}
+	if model != "" {
+		args = append(args, "--model", model)
 	}
-
-	isModelUnsupported := func(stderrStr string) bool {
-		// codex emits: "The '<model>' model is not supported when using Codex with a ChatGPT account."
-		return strings.Contains(stderrStr, "model is not supported") && strings.Contains(stderrStr, "ChatGPT account")
+	cmd := exec.CommandContext(ctx, "codex", append(args, "-")...)
+	cmd.Dir = c.workDir
+	cmd.Stdin = strings.NewReader(prompt)
+	// Plain codex exec writes the final answer to stdout and diagnostics to
+	// stderr. Check its exit status before committing an HTTP success response.
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("Codex CLI failed: %w", err)
 	}
-
-	events := make(chan Event, 128)
-
-	runOnce := func(includeModel bool) (fullTextLen int, stderrStr string, scanErr error, waitErr error) {
-		args := []string{
-			"exec",
-			"--full-auto",
-			"-",
-		}
-		if includeModel {
-			args = []string{"exec", "--model", cliModel, "--full-auto", "-"}
-		}
-
-		log.Printf("[CODEX] Spawning: codex %s", strings.Join(args, " "))
-
-		cmd := exec.CommandContext(ctx, "codex", args...)
-		if c.workDir != "" {
-			cmd.Dir = c.workDir
-		}
-
-		var stderrBuf strings.Builder
-		cmd.Stderr = &stderrBuf
-
-		stdin, err := cmd.StdinPipe()
-		if err != nil {
-			return 0, stderrBuf.String(), nil, err
-		}
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return 0, stderrBuf.String(), nil, err
-		}
-		if err := cmd.Start(); err != nil {
-			return 0, stderrBuf.String(), nil, err
-		}
-
-		_, _ = stdin.Write([]byte(prompt))
-		_ = stdin.Close()
-
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-		var fullText strings.Builder
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				continue
-			}
-
-			var msg struct {
-				Type    string `json:"type,omitempty"`
-				Content string `json:"content,omitempty"`
-				Text    string `json:"text,omitempty"`
-			}
-
-			if json.Unmarshal([]byte(line), &msg) == nil {
-				if msg.Content != "" {
-					// We only return fullTextLen and stderrStr here; the caller decides whether to rerun.
-					events <- Event{Type: "text", Text: msg.Content}
-					fullText.WriteString(msg.Content)
-				} else if msg.Text != "" {
-					events <- Event{Type: "text", Text: msg.Text}
-					fullText.WriteString(msg.Text)
-				} else {
-					delta := line + "\n"
-					events <- Event{Type: "text", Text: delta}
-					fullText.WriteString(delta)
-				}
-			} else {
-				delta := line + "\n"
-				events <- Event{Type: "text", Text: delta}
-				fullText.WriteString(delta)
-			}
-		}
-
-		scanErr = scanner.Err()
-		waitErr = cmd.Wait()
-		stderrStr = strings.TrimSpace(stderrBuf.String())
-		fullTextLen = fullText.Len()
-		return
+	if len(strings.TrimSpace(string(output))) == 0 {
+		return nil, errors.New("Codex CLI returned no output")
 	}
-
-	go func() {
-		defer close(events)
-		fullLen, stderrStr, scanErr, waitErr := runOnce(true)
-
-		// If the chosen model isn't allowed for the current Codex account, retry without --model.
-		if fullLen == 0 && isModelUnsupported(stderrStr) {
-			// Retry without specifying model; codex will use its configured default.
-			_, stderrStr2, scanErr2, waitErr2 := runOnce(false)
-			stderrStr = stderrStr2
-			scanErr = scanErr2
-			waitErr = waitErr2
-			fullLen = 1 // indicates second run was attempted; if it still produced nothing, we'll report error below
-		}
-
-		if fullLen == 0 {
-			msg := "(Codex returned empty response)"
-			if scanErr != nil {
-				msg += fmt.Sprintf(" scan error: %v", scanErr)
-			}
-			if waitErr != nil {
-				msg += fmt.Sprintf(" exit error: %v", waitErr)
-			}
-			if stderrStr != "" {
-				parts := strings.Split(stderrStr, "\n")
-				msg += " stderr: " + strings.TrimSpace(parts[len(parts)-1])
-			}
-			events <- Event{Type: "text", Text: msg}
-		} else if scanErr != nil {
-			events <- Event{Type: "text", Text: fmt.Sprintf("\n(Codex stream scan error: %v)\n", scanErr)}
-		}
-
-		events <- Event{Type: "done"}
-	}()
-
+	events := make(chan Event, 2)
+	events <- Event{Type: "text", Text: strings.TrimSuffix(string(output), "\n")}
+	events <- Event{Type: "done"}
+	close(events)
 	return events, nil
 }
 
 func mapCodexCLIModel(cleanModel string) string {
+	// Match shorthand like 6.3-astra before applying the old 5.x aliases.
+	for _, m := range cachedCodexModels() {
+		if m.ID == "cli-codex/gpt-"+cleanModel {
+			return "gpt-" + cleanModel
+		}
+	}
 	// cleanModel examples (coming from registry.ResolveProvider on "codex/" prefix):
 	// - "5.4-xhigh"       -> "gpt-5.4-codex-xhigh"
 	// - "5.4"             -> "gpt-5.4-codex"
@@ -304,12 +188,4 @@ func mapCodexCLIModel(cleanModel string) string {
 	ver := parts[0]
 	rest := parts[1]
 	return fmt.Sprintf("gpt-%s-codex-%s", ver, rest)
-}
-
-func keysOfMap(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	return keys
 }
