@@ -1,247 +1,174 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 
-const props = defineProps({ theme: String })
-
-const status = ref(null)
-const tokenInfo = ref(null)
-const loading = ref(true)
-const toggling = ref(false)
-const savingToken = ref(false)
-const tokenInput = ref('')
-const showTokenInput = ref(false)
-let pollInterval = null
-
-async function loadStatus() {
-  try {
-    status.value = await api.getTunnelStatus()
-  } catch (e) {
-    console.error(e)
-  }
-  loading.value = false
+defineProps({ theme: String })
+const modes = [
+  { id: 'ngrok', name: 'ngrok', note: 'Fixed dev domain', link: 'https://dashboard.ngrok.com/get-started/your-authtoken' },
+  { id: 'cloudflare-quick', name: 'Cloudflare Quick', note: 'Temporary URL · no token', },
+  { id: 'cloudflare-named', name: 'Cloudflare Named', note: 'Your own hostname', link: 'https://dash.cloudflare.com/' }
+]
+const labels = { online: 'Connected', connecting: 'Connecting', stopped: 'Stopped', error: 'Failed', rate_limited: 'Rate limited', retrying: 'Reconnecting' }
+const current = ref(null)
+const selected = ref(modes[0])
+const host = ref('')
+const token = ref('')
+const edit = ref(false)
+const busy = ref(false)
+const error = ref('')
+const offline = ref(false)
+const copied = ref(false)
+const mode = computed(() => selected.value.id)
+const source = computed(() => current.value?.tokens[mode.value])
+const active = computed(() => current.value?.running || current.value?.state === 'retrying')
+const same = computed(() => current.value?.mode === mode.value)
+const live = computed(() => modes.find(m => m.id === current.value?.mode))
+const named = computed(() => mode.value === 'cloudflare-named')
+const needsToken = computed(() => !!selected.value.link && !source.value)
+const installed = computed(() => current.value?.installed[mode.value])
+let timer, copyTimer, seq = 0
+function choose(item) {
+  selected.value = item
+  token.value = ''
+  edit.value = false
+  error.value = ''
 }
-
-async function loadTokenInfo() {
+async function refresh() {
+  if (busy.value) return
+  const id = ++seq
   try {
-    tokenInfo.value = await api.getTunnelToken()
-  } catch (e) {
-    console.error(e)
-  }
-}
-
-async function enableTunnel() {
-  toggling.value = true
-  try {
-    await api.enableTunnel()
-    for (let i = 0; i < 30; i++) {
-      await new Promise(r => setTimeout(r, 3000))
-      await loadStatus()
-      if (status.value?.url) break
+    const data = await api.getTunnelStatus()
+    if (id !== seq) return
+    if (!current.value) {
+      choose(modes.find(m => m.id === data.mode) || modes[0])
+      host.value = data.hostname || ''
     }
-  } catch (e) {
-    console.error(e)
-  }
-  toggling.value = false
+    current.value = data
+    offline.value = false
+  } catch { if (id === seq) offline.value = true }
 }
-
-async function disableTunnel() {
-  toggling.value = true
+async function run(action) {
+  if (busy.value) return
+  busy.value = true
+  ++seq
+  error.value = ''
   try {
-    await api.disableTunnel()
-    await loadStatus()
-  } catch (e) {
-    console.error(e)
-  }
-  toggling.value = false
+    current.value = await action()
+    token.value = ''
+    edit.value = false
+    copied.value = false
+  } catch (e) { error.value = e.message }
+  finally { busy.value = false; await refresh() }
 }
-
-async function saveToken() {
-  savingToken.value = true
+function start() { run(() => api.enableTunnel(mode.value, host.value.trim())) }
+function remove() {
+  if (window.confirm('Delete the saved token for ' + selected.value.name + '?')) run(() => api.deleteTunnelToken(mode.value))
+}
+async function copy() {
   try {
-    await api.setTunnelToken(tokenInput.value.trim())
-    tokenInput.value = ''
-    showTokenInput.value = false
-    await loadTokenInfo()
-    await loadStatus()
-  } catch (e) {
-    console.error(e)
-  }
-  savingToken.value = false
+    await navigator.clipboard.writeText(current.value.url + '/v1')
+    copied.value = true
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copied.value = false }, 1800)
+  } catch { error.value = 'Select and copy the URL manually.' }
 }
-
-async function removeToken() {
-  savingToken.value = true
-  try {
-    await api.deleteTunnelToken()
-    await loadTokenInfo()
-    await loadStatus()
-  } catch (e) {
-    console.error(e)
-  }
-  savingToken.value = false
-}
-
-function copyURL() {
-  if (status.value?.url) {
-    navigator.clipboard.writeText(status.value.url)
-  }
-}
-
-onMounted(() => {
-  loadStatus()
-  loadTokenInfo()
-  pollInterval = setInterval(loadStatus, 10000)
-})
-
-onUnmounted(() => {
-  if (pollInterval) clearInterval(pollInterval)
-})
+onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })
+onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer) })
 </script>
 
 <template>
-  <div>
-    <h2 class="text-2xl font-bold mb-6" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Cloudflare Tunnel</h2>
-
-    <div v-if="loading" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">Loading...</div>
-
-    <div v-else class="space-y-6">
-      <!-- Status Card -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-lg font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Status</h3>
-          <span :class="status?.running
-                  ? (props.theme === 'light' ? 'text-green-700 bg-green-100' : 'text-green-400 bg-green-400/10')
-                  : (props.theme === 'light' ? 'text-gray-500 bg-gray-100' : 'text-gray-500 bg-gray-500/10')"
-                class="text-xs px-3 py-1 rounded-full font-medium">
-            {{ status?.running ? 'Active' : 'Inactive' }}
-          </span>
+  <div class="tunnels max-w-4xl space-y-5" :class="{ light: theme === 'light' }">
+    <header>
+      <h2 class="text-2xl font-bold">Tunnels</h2>
+      <p class="muted mt-1">Connect remote clients to your local OpenAI-compatible API.</p>
+    </header>
+    <p v-if="offline" role="alert" class="warn">Cannot reach Code Proxy. Checking again in a few seconds.</p>
+    <p v-else-if="!current" class="muted">Loading tunnel settings…</p>
+    <template v-if="current && !offline">
+      <section class="panel space-y-4">
+        <div class="flex items-center gap-3 flex-wrap">
+          <h3 class="font-semibold text-base">{{ live?.name }}</h3>
+          <span class="badge" :class="current.state" role="status">{{ labels[current.state] }}</span>
+          <button v-if="active" class="btn ml-auto" :disabled="busy" @click="run(api.disableTunnel)">{{ current.state === 'retrying' ? 'Cancel retry' : 'Stop tunnel' }}</button>
         </div>
-
-        <div v-if="status?.url" class="mb-4">
-          <label class="block text-sm mb-2" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">Public URL</label>
-          <div class="flex items-center gap-2">
-            <code class="flex-1 px-4 py-2 rounded-lg text-blue-400 text-sm font-mono truncate"
-                  :class="props.theme === 'light' ? 'bg-gray-50' : 'bg-zinc-950'">
-              {{ status.url }}
-            </code>
-            <button @click="copyURL"
-                    class="px-3 py-2 rounded-lg text-sm transition-colors"
-                    :class="props.theme === 'light'
-                      ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                      : 'bg-zinc-800 hover:bg-zinc-700 text-white'">
-              Copy
-            </button>
+        <p v-if="current.message" role="alert" class="warn">{{ current.message }}</p>
+        <p v-if="current.state === 'retrying'" class="muted">Connection lost. Next attempt at {{ new Date(current.retry_at).toLocaleTimeString() }}.</p>
+        <p v-if="current.state === 'connecting'" class="muted">Waiting for the connector to establish a session…</p>
+        <div v-if="current.url && current.state === 'online'">
+          <div class="muted mb-2">OpenAI Base URL</div>
+          <div class="flex gap-2 flex-wrap">
+            <code class="field flex-1 min-w-0 break-all select-all">{{ current.url }}/v1</code>
+            <button class="btn" @click="copy">{{ copied ? 'Copied' : 'Copy URL' }}</button>
           </div>
+          <p class="muted mt-2">Use a Code Proxy API key in your client. The dashboard stays local.</p>
         </div>
+        <p v-else-if="current.state === 'stopped'" class="muted">Choose a provider below to start a tunnel.</p>
+      </section>
 
-        <div class="flex gap-3">
-          <button v-if="!status?.running"
-                  @click="enableTunnel"
-                  :disabled="toggling"
-                  class="bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-            {{ toggling ? 'Starting...' : 'Enable Tunnel' }}
-          </button>
-          <button v-else
-                  @click="disableTunnel"
-                  :disabled="toggling"
-                  class="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-            {{ toggling ? 'Stopping...' : 'Disable Tunnel' }}
+      <section class="panel space-y-4">
+        <h3 class="font-semibold text-base">Tunnel provider</h3>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <button v-for="item in modes" :key="item.id" class="choice" :aria-pressed="mode === item.id" :disabled="busy" @click="choose(item)">
+            <span class="flex gap-2 items-center font-semibold"><i></i>{{ item.name }}</span>
+            <span class="muted block mt-2">{{ item.note }}</span>
+            <span v-if="item.id === 'ngrok'" class="text-xs text-blue-500">Default</span>
           </button>
         </div>
-      </div>
-
-      <!-- Token Configuration -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-        <h3 class="text-lg font-semibold mb-3" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Tunnel Token (Fixed URL)</h3>
-        <p class="text-sm mb-4" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-          Configure a Cloudflare Zero Trust token for a fixed URL that persists across restarts.
-        </p>
-
-        <div v-if="tokenInfo?.has_token" class="mb-4">
-          <div class="flex items-center gap-3 rounded-lg p-3"
-               :class="props.theme === 'light' ? 'bg-green-50 border border-green-200' : 'bg-green-900/20 border border-green-700/30'">
-            <span class="text-sm font-medium" :class="props.theme === 'light' ? 'text-green-700' : 'text-green-400'">Token configured</span>
-            <code class="text-green-300/70 text-xs font-mono">{{ tokenInfo.masked }}</code>
-            <button @click="removeToken"
-                    :disabled="savingToken"
-                    class="ml-auto bg-red-600/20 hover:bg-red-600/40 text-red-400 px-3 py-1 rounded text-xs transition-colors">
-              Remove
-            </button>
+        <p v-if="!installed" class="warn">Install {{ mode === 'ngrok' ? 'ngrok' : 'cloudflared' }} and ensure Code Proxy can find it on PATH.</p>
+        <p v-if="mode === 'cloudflare-quick'" class="muted">The URL changes on each start. Quick Tunnels do not support SSE. A Cloudflare 1015 response pauses retries until you start manually.</p>
+        <div v-if="named" class="space-y-2">
+          <label class="block" for="hostname">Public hostname</label>
+          <input id="hostname" v-model="host" class="field w-full" placeholder="api.example.com" :disabled="busy || (active && same)" />
+          <p class="muted">In Cloudflare, route this hostname to <code>{{ current.origin }}</code>. Use a dedicated connector. The status shows connector health only.</p>
+        </div>
+        <div v-if="selected.link" class="space-y-3">
+          <div class="flex flex-wrap gap-2 items-center">
+            <span class="font-medium">{{ named ? 'Tunnel token' : 'ngrok Authtoken' }}</span>
+            <span class="muted">{{ source ? 'Configured · ' + source : 'Required' }}</span>
+            <a :href="selected.link" target="_blank" rel="noreferrer" class="ml-auto text-blue-500 hover:underline">Get token ↗</a>
+          </div>
+          <p v-if="source === 'environment'" class="muted">Change the environment variable and restart Code Proxy to update this token.</p>
+          <p v-else-if="active && same" class="muted">Stop this tunnel to change its token.</p>
+          <form v-else-if="!source || edit" class="flex gap-2 flex-wrap" @submit.prevent="run(() => api.setTunnelToken(mode, token.trim()))">
+            <input type="password" v-model="token" class="field flex-1 min-w-0" autocomplete="new-password" aria-label="Provider token" placeholder="Paste token" />
+            <button class="btn" :disabled="busy || !token.trim()">Save token</button>
+            <button v-if="edit" type="button" class="btn" @click="edit = false; token = ''">Cancel</button>
+          </form>
+          <div v-else class="flex gap-2">
+            <button class="btn" :disabled="busy" @click="edit = true">Replace token</button>
+            <button class="btn" :disabled="busy" @click="remove">Remove token</button>
           </div>
         </div>
-
-        <div v-else class="mb-4">
-          <div class="rounded-lg p-3 text-xs border"
-               :class="props.theme === 'light'
-                 ? 'bg-yellow-50 border-yellow-200 text-yellow-700'
-                 : 'bg-yellow-900/20 border-yellow-700/30 text-yellow-300/80'">
-            No token configured. The tunnel uses Quick Tunnel with a random URL that changes on each restart.
-          </div>
+        <p v-if="error" role="alert" class="warn">{{ error }}</p>
+        <div class="flex items-center gap-3 flex-wrap pt-1" v-if="!active || !same">
+          <button class="btn primary" :disabled="busy || !installed || edit || needsToken || (named && !host.trim())" @click="start">{{ active ? 'Switch to ' + selected.name : 'Start tunnel' }}</button>
+          <span v-if="active" class="muted">Switching stops {{ live?.name }} first.</span>
         </div>
-
-        <div v-if="showTokenInput" class="space-y-3">
-          <input v-model="tokenInput"
-                 type="password"
-                 placeholder="Paste your Cloudflare token here (eyJ...)"
-                 class="w-full border rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-blue-500"
-                 :class="props.theme === 'light'
-                   ? 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400'
-                   : 'bg-zinc-950 border-zinc-800 text-white placeholder-gray-600'" />
-          <div class="flex gap-2">
-            <button @click="saveToken"
-                    :disabled="savingToken || !tokenInput.trim()"
-                    class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">
-              {{ savingToken ? 'Saving...' : 'Save Token' }}
-            </button>
-            <button @click="showTokenInput = false; tokenInput = ''"
-                    class="px-4 py-2 rounded-lg text-sm transition-colors"
-                    :class="props.theme === 'light'
-                      ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                      : 'bg-zinc-800 hover:bg-zinc-700 text-white'">
-              Cancel
-            </button>
-          </div>
-        </div>
-        <button v-else
-                @click="showTokenInput = true"
-                class="px-4 py-2 rounded-lg text-sm transition-colors"
-                :class="props.theme === 'light'
-                  ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                  : 'bg-zinc-800 hover:bg-zinc-700 text-white'">
-          {{ tokenInfo?.has_token ? 'Change Token' : 'Configure Token' }}
-        </button>
-      </div>
-
-      <!-- How to use -->
-      <div class="border rounded-xl p-6"
-           :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/40'">
-        <h3 class="text-lg font-semibold mb-3" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">How to Use</h3>
-        <div class="space-y-3 text-sm" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-          <p>The Cloudflare tunnel creates a public URL for your local proxy, allowing use of Cursor/IDEs from anywhere.</p>
-
-          <div class="rounded-lg p-4 font-mono text-sm"
-               :class="props.theme === 'light' ? 'bg-gray-50 text-gray-600' : 'bg-zinc-950 text-gray-300'">
-            <p :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'" class="mb-2"># In remote Cursor, configure:</p>
-            <p>OpenAI Base URL: <span class="text-blue-400">{{ status?.url || 'https://xxx.trycloudflare.com' }}/v1</span></p>
-            <p>API Key: <span class="text-blue-400">(your API key)</span></p>
-          </div>
-
-          <div class="rounded-lg p-4 text-sm"
-               :class="props.theme === 'light' ? 'bg-gray-50' : 'bg-zinc-950'">
-            <p class="font-semibold mb-2" :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">How to get a token for a fixed URL:</p>
-            <ol class="list-decimal list-inside space-y-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-              <li>Go to <a href="https://one.dash.cloudflare.com" target="_blank" class="text-blue-400 hover:underline">Cloudflare Zero Trust</a></li>
-              <li>Navigate to <strong :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">Networks &gt; Tunnels</strong></li>
-              <li>Create a new tunnel and copy the token</li>
-              <li>Configure the tunnel to point to <code class="text-blue-400">http://localhost:3456</code></li>
-              <li>Paste the token above</li>
-            </ol>
-          </div>
-        </div>
-      </div>
-    </div>
+      </section>
+      <p class="muted">Public access requires an API key. Only GET /v1/models and POST /v1/chat/completions are forwarded.</p>
+    </template>
   </div>
 </template>
+
+<style scoped>
+.tunnels{--surface:#18181b;--line:#303035;--muted:#a1a1aa;--inset:#101013;--accent:#60a5fa;color:#fafafa;font-size:14px}
+.light{--surface:#fff;--line:#e4e4e7;--muted:#52525b;--inset:#f9fafb;--accent:#2563eb;color:#18181b}
+.muted{color:var(--muted);font-size:13px;line-height:1.6}
+.panel,.choice,.btn,.field{background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.panel{padding:20px;border-radius:14px}
+.choice{padding:14px;text-align:left;align-content:start}
+.choice i{border:1px solid var(--muted);border-radius:50%;width:14px;height:14px;flex:none}
+.choice[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
+.choice[aria-pressed=true] i{border:4px solid var(--accent)}
+.btn,.field{padding:9px 13px;font-size:13px;border-radius:8px}
+.field{background:var(--inset)}
+button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
+button:hover:not(:disabled){border-color:var(--accent)}
+.primary{background:#2563eb;border-color:#2563eb;color:white;font-weight:600}
+.badge,.warn{background:var(--inset);color:var(--muted);padding:4px 10px;border-radius:20px;font-size:12px}
+.online{color:#22c55e;background:#22c55e18}.light .online{color:#15803d}
+.connecting,.retrying{color:var(--accent)}
+.warn,.rate_limited,.error{background:#f59e0b16;color:#fbbf24}
+.light :is(.warn,.rate_limited,.error){color:#92400e}
+.warn{border-radius:8px;padding:12px;font-size:14px}
+</style>

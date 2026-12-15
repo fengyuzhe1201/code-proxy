@@ -59,11 +59,10 @@ export const api = {
 
   // Tunnel
   getTunnelStatus: () => request('/api/tunnel/status'),
-  enableTunnel: (token) => request('/api/tunnel/enable', { method: 'POST', body: JSON.stringify(token ? { token } : {}) }),
+  enableTunnel: (mode, hostname) => request('/api/tunnel/enable', { method: 'POST', body: JSON.stringify({ mode, hostname }) }),
   disableTunnel: () => request('/api/tunnel/disable', { method: 'POST' }),
-  getTunnelToken: () => request('/api/tunnel/token'),
-  setTunnelToken: (token) => request('/api/tunnel/token', { method: 'PUT', body: JSON.stringify({ token }) }),
-  deleteTunnelToken: () => request('/api/tunnel/token', { method: 'DELETE' }),
+  setTunnelToken: (mode, token) => request('/api/tunnel/token', { method: 'PUT', body: JSON.stringify({ mode, token }) }),
+  deleteTunnelToken: (mode) => request('/api/tunnel/token', { method: 'DELETE', body: JSON.stringify({ mode }) }),
 
   // Accounts
   listAccounts: (providerType) => request('/api/accounts' + (providerType ? `?provider_type=${providerType}` : '')),

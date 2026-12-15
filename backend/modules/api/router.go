@@ -57,7 +57,7 @@ func (s *Server) RegisterProvider(providerType string, p provider.Provider) {
 
 func (s *Server) Handler() http.Handler {
 	var handler http.Handler = s.mux
-	handler = s.dbAuthMiddleware(handler)
+	handler = s.dbAuthMiddleware(handler, false)
 	// Protect dashboard management APIs when dashboard password is configured.
 	handler = dashboardAuthMiddleware(s.db, handler)
 	handler = corsMiddleware(handler)
@@ -67,7 +67,7 @@ func (s *Server) Handler() http.Handler {
 
 // dbAuthMiddleware validates API keys against DB + env keys for /v1/ endpoints.
 // When require_api_key is false, requests pass through without auth (but still track key if provided).
-func (s *Server) dbAuthMiddleware(next http.Handler) http.Handler {
+func (s *Server) dbAuthMiddleware(next http.Handler, public bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip auth for non-API paths
 		if !strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -79,17 +79,19 @@ func (s *Server) dbAuthMiddleware(next http.Handler) http.Handler {
 
 		// Check if API key auth is required
 		requireKey := true
-		if s.db != nil {
+		if !public && s.db != nil {
 			settings := s.db.GetSettings()
 			requireKey = settings.RequireApiKey
 		}
 
 		// If token provided, try to set context regardless of require_key setting
-		if token != "" && s.db != nil {
-			if keyID, keyName, ok := s.db.GetApiKeyInfo(token); ok {
-				r = setApiKeyContext(r, keyID, keyName)
-				next.ServeHTTP(w, r)
-				return
+		if token != "" {
+			if s.db != nil {
+				if keyID, keyName, ok := s.db.GetApiKeyInfo(token); ok {
+					r = setApiKeyContext(r, keyID, keyName)
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
 			// Check env keys
 			for _, k := range s.envApiKeys {
@@ -114,6 +116,10 @@ func (s *Server) dbAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		if public {
+			writeError(w, "Missing API key", http.StatusUnauthorized)
+			return
+		}
 		// requireKey=true, no token, check if any keys exist
 		hasEnvKeys := len(s.envApiKeys) > 0
 		hasDbKeys := false
@@ -151,11 +157,7 @@ func (s *Server) registerRoutes() {
 
 	// Tunnel API
 	if s.tunnel != nil {
-		s.tunnel.RegisterRoutes(s.mux, func(token string) {
-			if s.db != nil {
-				s.db.SetSetting("tunnel_token", token)
-			}
-		})
+		s.tunnel.RegisterRoutes(s.mux)
 	}
 
 	// Frontend (SPA fallback)
@@ -238,5 +240,20 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		"service":   "code-proxy",
 		"providers": s.registry.ListProviders(),
 		"dashboard": "Frontend not built. Run: cd frontend-src && npm run build",
+	})
+}
+
+// TunnelHandler keeps the dashboard private and requires a valid key even
+// when the local API permits anonymous access.
+func (s *Server) TunnelHandler() http.Handler {
+	next := s.dbAuthMiddleware(s.mux, true)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.EscapedPath() {
+		case "GET /v1/models", "POST /v1/chat/completions":
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }

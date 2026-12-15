@@ -1,5 +1,9 @@
 # Code Proxy
 
+This community fork of [rodrigorodriguescosta/code-proxy](https://github.com/rodrigorodriguescosta/code-proxy) maintains Codex CLI compatibility and multi-provider tunnels. The upstream main branch last changed in March 2026 when this fork was created. See [upstream issue #1](https://github.com/rodrigorodriguescosta/code-proxy/issues/1).
+
+Codex runs in read-only, ephemeral sessions. The provider reads visible models from `$CODEX_HOME/models_cache.json` (default `~/.codex`) and falls back to legacy IDs when unavailable. Use a full ID such as `cli-codex/gpt-6.3-astra` if listed. The CLI returns its final answer in a single SSE content chunk.
+
 A unified proxy that lets you use **Claude Code**, **OpenAI Codex**, **Gemini** and other AI coding agents through any OpenAI-compatible client — like **Cursor**, VS Code, or any tool that speaks the OpenAI API.
 
 ## Why Code Proxy?
@@ -170,32 +174,25 @@ WantedBy=multi-user.target
 sudo systemctl enable --now code-proxy
 ```
 
-#### Expose via Cloudflare Tunnel
+#### Tunnel setup
 
-Code Proxy has built-in Cloudflare tunnel support — no need for nginx or port forwarding.
+Install the connector on PATH, create a Code Proxy API key, and open **Tunnel** on localhost. Select one mode and click **Start tunnel**. Use **Copy URL** for the client base URL including `/v1`.
 
-**Quick Tunnel** (random URL — changes on every restart):
+| Mode | Setup |
+| --- | --- |
+| ngrok (default) | Install ngrok v3 and save your [Authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Uses the account’s assigned HTTPS endpoint. |
+| Cloudflare Quick | Install cloudflared. The temporary URL changes on each start. Quick Tunnels do not support SSE. |
+| Cloudflare Named | Install cloudflared. Create a dedicated remotely managed tunnel. Route the public hostname to **http://127.0.0.1:3457**, then enter the hostname and tunnel token. Avoid running another connector with the same token. |
 
-1. Open the dashboard → Tunnel → Enable Tunnel
-2. A random `*.trycloudflare.com` URL is generated
-3. Use this URL in Cursor — but note it **changes on every restart**
+The tunnel accepts authenticated `GET /v1/models` and `POST /v1/chat/completions` only. Keep the dashboard port private. Stop any standalone agent using the same endpoint before starting. Connector health does not verify DNS or routing.
 
-**Named Tunnel** (fixed URL — recommended):
+Credentials come from `NGROK_AUTHTOKEN` or `TUNNEL_TOKEN`, then private files in `~/.config/api-keys/` (`ngrok.key` and `cloudflare-tunnel.key`). Existing database tokens remain readable until replaced. The dashboard saves new tokens to files and never returns the values. Stop the relevant tunnel before replacing or removing its token.
 
-The Quick Tunnel URL changes every time the tunnel restarts, which means you have to update Cursor settings constantly. For a **permanent URL**, use a Cloudflare Named Tunnel:
-
-1. Go to [Cloudflare Zero Trust](https://one.dash.cloudflare.com) → Networks → Tunnels
-2. Create a tunnel — name it "code-proxy" or similar
-3. Add a public hostname (e.g. `proxy.yourdomain.com`) pointing to `http://localhost:3456`
-4. Copy the tunnel token (starts with `eyJ...`)
-5. In the dashboard → Tunnel → Configure Token → paste the token
-6. Enable the tunnel — your fixed URL is now active
-
-This way Cursor always points to `https://proxy.yourdomain.com/v1` and it never changes.
+The last enabled mode resumes when Code Proxy restarts. Switching stops the previous connector. Unexpected exits retry after 30 seconds with exponential backoff capped at five minutes. Cloudflare error 1015 disables retries across restarts until manual intervention. Legacy settings require an explicit first start.
 
 ## Quick start with Cursor
 
-> **Important:** Cursor does **not** support `localhost` as the OpenAI Base URL. You must expose Code Proxy via a **public URL** — either a VPS with a public IP, a Cloudflare tunnel, or any reverse proxy/tunnel solution. See [Tunnel setup](#expose-via-cloudflare-tunnel) below.
+> **Important:** Cursor does **not** support `localhost` as the OpenAI Base URL. You must expose Code Proxy via a **public URL** — either a VPS with a public IP, a Cloudflare tunnel, or any reverse proxy/tunnel solution. See [Tunnel setup](#tunnel-setup) below.
 
 1. Start Code Proxy:
    ```bash
@@ -264,7 +261,7 @@ Track requests, input/output token consumption, and estimated cost — broken do
 | **Account Usage** | Per-account consumption breakdown across all providers |
 | **Logs** | Full request history with model, tokens, cost, and duration |
 | **API Keys** | Create, toggle, and revoke access keys; set usage quotas |
-| **Tunnel** | Enable Cloudflare tunnel (quick or named) directly from the UI |
+| **Tunnel** | Manage ngrok and Cloudflare Quick or Named tunnels |
 | **Settings** | Default model, dashboard password, require API key toggle |
 | **Export / Import** | Export all configuration and accounts to JSON; restore on a new machine |
 

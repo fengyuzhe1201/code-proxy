@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"code-proxy/embed"
@@ -71,19 +74,11 @@ func main() {
 	go acctMgr.RefreshLoop(ctx, 5*time.Minute, nil) // refreshFn is configured once OAuth is ready
 
 	// Tunnel manager
-	tunnelMgr := tunnel.NewManager(cfg.Port, cfg.DataDir, func(url string) {
-		if db != nil {
-			db.SetSetting("tunnel_url", url)
-		}
-	}, func(enabled bool) {
-		if db != nil {
-			if enabled {
-				db.SetSetting("tunnel_enabled", "true")
-			} else {
-				db.SetSetting("tunnel_enabled", "false")
-			}
-		}
-	})
+	var store tunnel.Settings
+	if db != nil {
+		store = db
+	}
+	tunnelMgr := tunnel.NewManager(cfg.DataDir, store)
 
 	// Create server
 	frontendFS := embed.FS()
@@ -105,11 +100,15 @@ func main() {
 		}
 	}
 
-	// Auto-start tunnel if it was enabled before shutdown
-	if db != nil {
-		settings := db.GetSettings()
-		tunnelMgr.AutoStart(settings.TunnelEnabled, settings.TunnelToken)
+	listener, err := net.Listen("tcp", ":"+cfg.Port)
+	if err != nil {
+		log.Fatal(err)
 	}
+	tunnelMgr.AutoStart(server.TunnelHandler())
+	defer tunnelMgr.Shutdown()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); listener.Close() }()
 
 	log.Printf("[MAIN] Code Proxy listening on :%s", cfg.Port)
 	log.Printf("[MAIN] Default model: %s, Providers: %v", cfg.DefaultModel, registry.ListProviders())
@@ -123,7 +122,7 @@ func main() {
 	log.Println("[MAIN]   GET  /api/keys, /api/providers, /api/accounts, /api/settings, /api/logs, /api/stats")
 	log.Println("[MAIN]   POST /api/tunnel/enable, /api/tunnel/disable, /api/tunnel/status")
 
-	if err := http.ListenAndServe(":"+cfg.Port, server.Handler()); err != nil {
-		log.Fatal(err)
+	if err := http.Serve(listener, server.Handler()); err != nil && ctx.Err() == nil {
+		log.Print(err)
 	}
 }

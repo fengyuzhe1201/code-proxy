@@ -22,12 +22,12 @@ type Provider struct {
 }
 
 type Settings struct {
-	TunnelEnabled  bool   `json:"tunnel_enabled"`
-	TunnelURL      string `json:"tunnel_url"`
-	TunnelToken    string `json:"tunnel_token,omitempty"`
-	DefaultModel   string `json:"default_model"`
-	LogRetention   int    `json:"log_retention_days"`
-	RequireApiKey  bool   `json:"require_api_key"`
+	TunnelEnabled     bool   `json:"tunnel_enabled"`
+	TunnelURL         string `json:"tunnel_url"`
+	TunnelToken       string `json:"-"`
+	DefaultModel      string `json:"default_model"`
+	LogRetention      int    `json:"log_retention_days"`
+	RequireApiKey     bool   `json:"require_api_key"`
 	DashboardPassword string `json:"dashboard_password,omitempty"`
 }
 

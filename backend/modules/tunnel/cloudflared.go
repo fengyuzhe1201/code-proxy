@@ -3,417 +3,280 @@ package tunnel
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
+const (
+	Ngrok = "ngrok"
+	Quick = "cloudflare-quick"
+	Named = "cloudflare-named"
+)
+
+type Settings interface {
+	GetSetting(string) string
+	SetSetting(string, string) error
+}
+
 type Manager struct {
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	url       string
-	running   bool
-	localPort string
-	binDir    string
-	token     string // Cloudflare tunnel token for persistent tunnels
-	onURL     func(string)
-	onState   func(enabled bool) // persists enabled/disabled state to DB
+	mu                  sync.Mutex
+	store               Settings
+	dir, binDir         string
+	mode, hostname      string
+	state, message, url string
+	gateway             http.Handler
+	server              *http.Server
+	cmd                 *exec.Cmd
+	retry               *time.Timer
+	retryDelay          time.Duration
+	retryAt             time.Time
 }
 
-func NewManager(localPort string, dataDir string, onURL func(string), onState func(bool)) *Manager {
-	return &Manager{
-		localPort: localPort,
-		binDir:    filepath.Join(dataDir, "bin"),
-		onURL:     onURL,
-		onState:   onState,
-		token:     os.Getenv("TUNNEL_TOKEN"),
-	}
-}
+func validMode(mode string) bool { return mode == Ngrok || mode == Quick || mode == Named }
 
-func (m *Manager) IsRunning() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.running
-}
-
-func (m *Manager) URL() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.url
-}
-
-func (m *Manager) Token() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.token
-}
-
-func (m *Manager) SetToken(token string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.token = token
-}
-
-func (m *Manager) Enable() error {
-	m.mu.Lock()
-	if m.running {
-		m.mu.Unlock()
-		return nil
-	}
-	m.mu.Unlock()
-
-	binPath, err := m.ensureBinary()
-	if err != nil {
-		return fmt.Errorf("cloudflared binary: %w", err)
-	}
-
-	m.mu.Lock()
-	token := m.token
-	m.mu.Unlock()
-
-	var cmd *exec.Cmd
-	if token != "" {
-		// Named tunnel with token (persistent URL)
-		log.Println("[TUNNEL] Starting named tunnel with token")
-		cmd = exec.Command(binPath, "tunnel", "run", "--token", token)
-	} else {
-		// Quick tunnel (random URL, changes on restart)
-		log.Println("[TUNNEL] Starting quick tunnel")
-		cmd = exec.Command(binPath, "tunnel", "--url", "http://localhost:"+m.localPort)
-	}
-
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start cloudflared: %w", err)
-	}
-
-	m.mu.Lock()
-	m.cmd = cmd
-	m.running = true
-	m.mu.Unlock()
-
-	// Persist enabled state so tunnel auto-starts on server restart
-	if m.onState != nil {
-		m.onState(true)
-	}
-
-	// Parse URL from stderr
-	urlCh := make(chan string, 1)
-	go func() {
-		scanner := bufio.NewScanner(stderr)
-		// Quick tunnel: https://xxx.trycloudflare.com
-		// Named tunnel: URL comes from Cloudflare config, look for "Registered tunnel connection"
-		urlRegex := regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(trycloudflare\.com|cfargotunnel\.com)`)
-		connRegex := regexp.MustCompile(`Registered tunnel connection`)
-		for scanner.Scan() {
-			line := scanner.Text()
-			log.Printf("[TUNNEL] %s", line)
-			if match := urlRegex.FindString(line); match != "" {
-				select {
-				case urlCh <- match:
-				default:
-				}
-			}
-			// For named tunnels, connection registered means tunnel is up
-			if token != "" && connRegex.MatchString(line) {
-				log.Println("[TUNNEL] Named tunnel connection registered")
-			}
+func NewManager(dataDir string, store Settings) *Manager {
+	home, _ := os.UserHomeDir()
+	m := &Manager{store: store, dir: filepath.Join(home, ".config", "api-keys"), binDir: filepath.Join(dataDir, "bin"), mode: Ngrok, state: "stopped"}
+	if store != nil {
+		if mode := store.GetSetting("tunnel_mode"); validMode(mode) {
+			m.mode = mode
 		}
-	}()
-
-	// Wait for URL with timeout (only for quick tunnels)
-	go func() {
-		if token != "" {
-			// Named tunnel - URL is configured in Cloudflare dashboard
-			// We wait a bit for connection registration
-			time.Sleep(10 * time.Second)
-			m.mu.Lock()
-			if m.running && m.url == "" {
-				m.url = "(configured in Cloudflare dashboard)"
-			}
-			m.mu.Unlock()
-			return
+		m.hostname = store.GetSetting("tunnel_hostname")
+		if store.GetSetting("tunnel_limited") == "true" && m.mode != Ngrok {
+			m.state = "rate_limited"
+			m.message = limitMessage
 		}
+	}
+	return m
+}
 
-		select {
-		case url := <-urlCh:
-			m.mu.Lock()
-			m.url = url
-			m.mu.Unlock()
-			log.Printf("[TUNNEL] Active: %s", url)
-			if m.onURL != nil {
-				m.onURL(url)
-			}
-		case <-time.After(90 * time.Second):
-			log.Println("[TUNNEL] Timeout waiting for URL")
-			m.Disable()
+func (m *Manager) save(k, v string) {
+	if m.store != nil {
+		if err := m.store.SetSetting(k, v); err != nil {
+			log.Printf("[TUNNEL] Cannot persist %s", k)
 		}
-	}()
+	}
+}
 
-	// Monitor process for auto-restart
-	go func() {
-		cmd.Wait()
-		m.mu.Lock()
-		wasRunning := m.running
-		m.running = false
-		m.url = ""
+func (m *Manager) AutoStart(gateway http.Handler) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gateway = gateway
+	// A legacy Quick Tunnel preference must not publish through another account.
+	if m.store != nil && m.store.GetSetting("tunnel_mode") == m.mode && m.store.GetSetting("tunnel_enabled") == "true" && m.state != "rate_limited" {
+		_ = m.startLocked()
+	}
+}
+
+func (m *Manager) stopLocked() {
+	if m.retry != nil {
+		m.retry.Stop()
+		m.retry = nil
+	}
+	if m.cmd != nil {
+		_ = m.cmd.Process.Kill()
 		m.cmd = nil
-		m.mu.Unlock()
-
-		if wasRunning {
-			log.Println("[TUNNEL] Process exited unexpectedly, retrying in 5s")
-			if m.onURL != nil {
-				m.onURL("")
-			}
-			time.Sleep(5 * time.Second)
-			m.Enable()
-		}
-	}()
-
-	return nil
-}
-
-func (m *Manager) Disable() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.running = false
+	}
+	if m.server != nil {
+		_ = m.server.Close()
+		m.server = nil
+	}
+	m.retryAt = time.Time{}
+	m.state = "stopped"
 	m.url = ""
-
-	if m.cmd != nil && m.cmd.Process != nil {
-		m.cmd.Process.Kill()
-		m.cmd = nil
-	}
-
-	if m.onURL != nil {
-		m.onURL("")
-	}
-	if m.onState != nil {
-		m.onState(false)
-	}
-
-	log.Println("[TUNNEL] Disabled")
-	return nil
+	m.message = ""
+	m.save("tunnel_url", "")
 }
 
-// AutoStart starts the tunnel if it was previously enabled (from DB settings)
-func (m *Manager) AutoStart(tunnelEnabled bool, savedToken string) {
-	if savedToken != "" {
-		m.mu.Lock()
-		if m.token == "" {
-			m.token = savedToken
-		}
-		m.mu.Unlock()
-	}
-	if tunnelEnabled {
-		log.Println("[TUNNEL] Auto-starting (was enabled before shutdown)")
-		go m.Enable()
-	}
+func (m *Manager) Shutdown() { m.mu.Lock(); defer m.mu.Unlock(); m.stopLocked() }
+
+func (m *Manager) disableLocked() {
+	m.stopLocked()
+	m.retryDelay = 0
+	m.save("tunnel_enabled", "false")
+	m.save("tunnel_limited", "false")
 }
 
-func (m *Manager) ensureBinary() (string, error) {
-	os.MkdirAll(m.binDir, 0755)
+func (m *Manager) failLocked(state, msg string) error {
+	m.disableLocked()
+	m.state = state
+	m.message = msg
+	if state == "rate_limited" {
+		m.save("tunnel_limited", "true")
+	}
+	log.Print("[TUNNEL] ", msg)
+	return errors.New(msg)
+}
 
+func (m *Manager) binary(mode string) (string, error) {
 	name := "cloudflared"
-	if runtime.GOOS == "windows" {
-		name = "cloudflared.exe"
+	if mode == Ngrok {
+		name = "ngrok"
 	}
-	binPath := filepath.Join(m.binDir, name)
-
-	if _, err := os.Stat(binPath); err == nil {
-		return binPath, nil
-	}
-
-	if path, err := exec.LookPath("cloudflared"); err == nil {
+	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
 	}
-
-	url := cloudflaredDownloadURL()
-	if url == "" {
-		return "", fmt.Errorf("unsupported platform: %s/%s", runtime.GOOS, runtime.GOARCH)
+	if path, err := exec.LookPath(filepath.Join(m.binDir, name)); err == nil {
+		return path, nil
 	}
-
-	log.Printf("[TUNNEL] Downloading cloudflared from %s", url)
-
-	resp, err := http.Get(url)
-	if err != nil {
-		return "", fmt.Errorf("download: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
-	}
-
-	f, err := os.Create(binPath)
-	if err != nil {
-		return "", fmt.Errorf("create file: %w", err)
-	}
-
-	buf := make([]byte, 32*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			f.Write(buf[:n])
-		}
-		if readErr != nil {
-			break
-		}
-	}
-	f.Close()
-
-	if runtime.GOOS != "windows" {
-		os.Chmod(binPath, 0755)
-	}
-
-	log.Printf("[TUNNEL] Downloaded cloudflared to %s", binPath)
-	return binPath, nil
+	return "", fmt.Errorf("Install %s and add it to PATH.", name)
 }
 
-func cloudflaredDownloadURL() string {
-	base := "https://github.com/cloudflare/cloudflared/releases/latest/download/"
-	goos := runtime.GOOS
-	goarch := runtime.GOARCH
-
-	switch {
-	case goos == "linux" && goarch == "amd64":
-		return base + "cloudflared-linux-amd64"
-	case goos == "linux" && goarch == "arm64":
-		return base + "cloudflared-linux-arm64"
-	case goos == "darwin" && (goarch == "amd64" || goarch == "arm64"):
-		return base + "cloudflared-darwin-amd64.tgz"
-	case goos == "windows" && goarch == "amd64":
-		return base + "cloudflared-windows-amd64.exe"
+func (m *Manager) startLocked() error {
+	bin, err := m.binary(m.mode)
+	if err != nil {
+		return m.failLocked("error", err.Error())
 	}
-	return ""
-}
-
-// RegisterRoutes adds tunnel API endpoints. onSaveToken persists token to DB.
-func (m *Manager) RegisterRoutes(mux *http.ServeMux, onSaveToken func(string)) {
-	mux.HandleFunc("/api/tunnel/status", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		hasToken := m.Token() != ""
-		json.NewEncoder(w).Encode(map[string]any{
-			"running":   m.IsRunning(),
-			"url":       m.URL(),
-			"has_token": hasToken,
+	token, _ := m.token(m.mode)
+	if m.mode != Quick && token == "" {
+		return m.failLocked("error", "Configure a token before starting.")
+	}
+	addr := "127.0.0.1:0"
+	if m.mode == Named {
+		addr = NamedOrigin
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return m.failLocked("error", "Cannot bind the local API listener. Check the port.")
+	}
+	origin := "http://" + listener.Addr().String()
+	m.server = &http.Server{Handler: m.gateway, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	go m.server.Serve(listener)
+	var cmd *exec.Cmd
+	switch m.mode {
+	case Ngrok:
+		cmd = exec.Command(bin, "http", origin, "--inspect=false", "--log=stdout", "--log-format=json")
+	case Quick:
+		cmd = exec.Command(bin, "tunnel", "--url", origin)
+	case Named:
+		cmd = exec.Command(bin, "tunnel", "run")
+	}
+	// Only pass the selected credential to the connector.
+	cmd.Env = []string{}
+	for _, v := range os.Environ() {
+		k, _, _ := strings.Cut(v, "=")
+		switch k {
+		case "PATH", "HOME", "LANG", "TMPDIR", "USER", "SYSTEMROOT", "SystemRoot", "TEMP", "APPDATA", "LOCALAPPDATA", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE":
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	if m.mode == Ngrok {
+		cmd.Env = append(cmd.Env, "NGROK_AUTHTOKEN="+token)
+	}
+	if m.mode == Named {
+		cmd.Env = append(cmd.Env, "TUNNEL_TOKEN="+token)
+	}
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return m.failLocked("error", "Cannot read connector output.")
+	}
+	cmd.Stderr = cmd.Stdout
+	if err = cmd.Start(); err != nil {
+		return m.failLocked("error", "Cannot start connector. Check executable permissions.")
+	}
+	m.cmd = cmd
+	m.state = "connecting"
+	m.message = ""
+	m.url = ""
+	m.retryAt = time.Time{}
+	m.save("tunnel_enabled", "true")
+	timer := time.AfterFunc(90*time.Second, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.cmd == cmd && m.state == "connecting" {
+			_ = cmd.Process.Kill()
+		}
+	})
+	go func() {
+		scanner := bufio.NewScanner(pipe)
+		scanner.Buffer(nil, 1024*1024)
+		for scanner.Scan() {
+			m.mu.Lock()
+			if m.cmd == cmd {
+				m.lineLocked(scanner.Text())
+			}
+			m.mu.Unlock()
+		}
+		if scanner.Err() != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		timer.Stop()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.cmd != cmd {
+			return
+		}
+		m.cmd = nil
+		m.stopLocked()
+		m.state = "retrying"
+		m.retryDelay = nextRetryDelay(m.retryDelay)
+		m.retryAt = time.Now().Add(m.retryDelay)
+		var retry *time.Timer
+		retry = time.AfterFunc(m.retryDelay, func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.retry == retry {
+				m.retry = nil
+				_ = m.startLocked()
+			}
 		})
-	})
+		m.retry = retry
+	}()
+	return nil
+}
 
-	mux.HandleFunc("/api/tunnel/enable", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" {
-			w.WriteHeader(http.StatusMethodNotAllowed)
+func nextRetryDelay(previous time.Duration) time.Duration {
+	if previous == 0 {
+		return 30 * time.Second
+	}
+	return min(2*previous, 5*time.Minute)
+}
+
+const limitMessage = "Cloudflare rate limit (1015). Automatic retries stopped. Wait before retrying or switch to ngrok."
+const NamedOrigin = "127.0.0.1:3457"
+
+var limitCode = regexp.MustCompile(`\b1015\b`)
+var quickURL = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com\b`)
+var ngrokError = regexp.MustCompile(`ERR_NGROK_[0-9]+`)
+
+func (m *Manager) lineLocked(line string) {
+	var url string
+	if m.mode == Ngrok {
+		if code := ngrokError.FindString(line); code != "" {
+			m.failLocked("error", code+". Check your ngrok account and endpoint.")
 			return
 		}
-
-		// Accept optional token in body: {"token": "eyJ..."}
-		body, _ := io.ReadAll(r.Body)
-		if len(body) > 0 {
-			var req struct {
-				Token string `json:"token"`
-			}
-			if json.Unmarshal(body, &req) == nil && req.Token != "" {
-				m.SetToken(req.Token)
-				if onSaveToken != nil {
-					onSaveToken(req.Token)
-				}
-				log.Printf("[TUNNEL] Token configured via API")
-			}
-		}
-
-		if err := m.Enable(); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprintf(w, `{"error":"%s"}`, strings.ReplaceAll(err.Error(), `"`, `\"`))
+		var event struct{ Msg, URL string }
+		if json.Unmarshal([]byte(line), &event) != nil || event.Msg != "started tunnel" || !strings.HasPrefix(event.URL, "https://") {
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"status":"enabling"}`)
-	})
-
-	mux.HandleFunc("/api/tunnel/disable", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" {
-			w.WriteHeader(http.StatusMethodNotAllowed)
+		url = event.URL
+	} else {
+		if limitCode.MatchString(line) && (strings.Contains(strings.ToLower(line), "error") || strings.Contains(line, "ERR")) {
+			m.failLocked("rate_limited", limitMessage)
 			return
 		}
-		m.Disable()
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"status":"disabled"}`)
-	})
-
-	mux.HandleFunc("/api/tunnel/token", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case "GET":
-			// Returns whether a token exists (does not expose the full value)
-			token := m.Token()
-			masked := ""
-			if token != "" {
-				if len(token) > 12 {
-					masked = token[:6] + "..." + token[len(token)-6:]
-				} else {
-					masked = "***"
-				}
-			}
-			json.NewEncoder(w).Encode(map[string]any{
-				"has_token": token != "",
-				"masked":    masked,
-			})
-		case "PUT":
-			body, _ := io.ReadAll(r.Body)
-			var req struct {
-				Token string `json:"token"`
-			}
-			if json.Unmarshal(body, &req) != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprintf(w, `{"error":"invalid JSON"}`)
-				return
-			}
-
-			m.SetToken(req.Token)
-			if onSaveToken != nil {
-				onSaveToken(req.Token)
-			}
-
-			// If tunnel is running, restart with the new token
-			if m.IsRunning() {
-				m.Disable()
-				go m.Enable()
-			}
-
-			action := "saved"
-			if req.Token == "" {
-				action = "removed"
-			}
-			log.Printf("[TUNNEL] Token %s via API", action)
-			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-
-		case "DELETE":
-			m.SetToken("")
-			if onSaveToken != nil {
-				onSaveToken("")
-			}
-			if m.IsRunning() {
-				m.Disable()
-			}
-			log.Printf("[TUNNEL] Token removed via API")
-			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-
-		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+		if m.mode == Quick {
+			url = quickURL.FindString(line)
+		} else if strings.Contains(line, "Registered tunnel connection") {
+			url = "https://" + m.hostname
 		}
-	})
+	}
+	if url != "" && url != m.url {
+		m.url = url
+		m.state = "online"
+		m.retryDelay = 0
+		m.save("tunnel_url", url)
+	}
 }
