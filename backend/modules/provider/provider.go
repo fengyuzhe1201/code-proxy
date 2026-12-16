@@ -17,6 +17,7 @@ type Event struct {
 
 // Request is the unified input for all providers
 type Request struct {
+	Session *SessionOptions // optional, only for authenticated Codex CLI requests
 	RawBody json.RawMessage // Complete OpenAI request (original JSON from client)
 	Model   string          // Resolved model (e.g. "sonnet", "gpt-4o")
 	Effort  string          // low/medium/high/max

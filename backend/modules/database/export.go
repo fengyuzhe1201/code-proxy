@@ -19,6 +19,7 @@ type ExportData struct {
 
 // ApiKeyExport includes raw key for portability
 type ApiKeyExport struct {
+	KeySettings
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	KeyRaw    string    `json:"key_raw"`
@@ -43,14 +44,14 @@ func (db *DB) Export(includeLogs bool) (*ExportData, error) {
 	data.Accounts = accounts
 
 	// API keys (with raw key for re-import)
-	rows, err := db.conn.Query(`SELECT id, name, COALESCE(key_raw, ''), key_hash, is_active, created_at FROM api_keys ORDER BY created_at`)
+	rows, err := db.conn.Query(`SELECT id, name, COALESCE(key_raw, ''), key_hash, is_active, created_at,mode,idle_minutes FROM api_keys ORDER BY created_at`)
 	if err != nil {
 		return nil, fmt.Errorf("export api_keys: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var k ApiKeyExport
-		if err := rows.Scan(&k.ID, &k.Name, &k.KeyRaw, &k.KeyHash, &k.IsActive, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.KeyRaw, &k.KeyHash, &k.IsActive, &k.CreatedAt, &k.Mode, &k.IdleMinutes); err != nil {
 			return nil, err
 		}
 		data.ApiKeys = append(data.ApiKeys, k)
@@ -146,14 +147,18 @@ func (db *DB) Import(data *ExportData, mode string) (*ImportResult, error) {
 
 	// Import API keys
 	for _, k := range data.ApiKeys {
+		k.Defaults()
+		if !k.Valid() {
+			result.ApiKeysSkipped++
+			continue
+		}
 		hash := k.KeyHash
 		if hash == "" && k.KeyRaw != "" {
 			hash = hashKey(k.KeyRaw)
 		}
 		res, err := db.conn.Exec(
-			`INSERT OR IGNORE INTO api_keys (id, name, key_hash, key_raw, is_active, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			k.ID, k.Name, hash, k.KeyRaw, k.IsActive, k.CreatedAt,
+			`INSERT OR IGNORE INTO api_keys (id, name, key_hash, key_raw, is_active, created_at,mode,idle_minutes) VALUES (?, ?, ?, ?, ?, ?,?,?)`,
+			k.ID, k.Name, hash, k.KeyRaw, k.IsActive, k.CreatedAt, k.Mode, k.IdleMinutes,
 		)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n > 0 {

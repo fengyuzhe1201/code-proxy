@@ -2,7 +2,26 @@ package database
 
 import "time"
 
+type KeySettings struct {
+	Mode        string `json:"mode"`
+	IdleMinutes int    `json:"idle_minutes"`
+}
+
+func (v *KeySettings) Defaults() {
+	if v.Mode == "" {
+		v.Mode = "stateless"
+	}
+	if v.IdleMinutes == 0 {
+		v.IdleMinutes = 30
+	}
+}
+
+func (v KeySettings) Valid() bool {
+	return (v.Mode == "stateless" || v.Mode == "session") && v.IdleMinutes >= 1 && v.IdleMinutes <= 1440
+}
+
 type ApiKey struct {
+	KeySettings
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Key       string    `json:"key,omitempty"`

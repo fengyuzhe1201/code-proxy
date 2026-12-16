@@ -437,5 +437,17 @@
   "gateway_chatDidNotReturnPONG": "Chat did not return PONG.",
   "gateway_expectedAnSSEResponse": "Expected an SSE response.",
   "gateway_incompleteSSEResponseExpectedPONGFollowed": "Incomplete SSE response. Expected PONG followed by [DONE].",
-  "gateway_cloudflareRateLimit1015AutomaticRetries": "Cloudflare rate limit (1015). Automatic retries stopped. Wait before retrying or switch to ngrok."
+  "gateway_cloudflareRateLimit1015AutomaticRetries": "Cloudflare rate limit (1015). Automatic retries stopped. Wait before retrying or switch to ngrok.",
+  "codexMode": "Codex request mode",
+  "statelessHelp": "Include conversation history with every request.",
+  "sessionHelp": "The same key and model share context. Use a different X-Session-ID per chat.",
+  "idleMinutes": "Idle timeout (1–1440 min)",
+  "idleSummary": "Expires after {count} idle min",
+  "editMode": "Edit mode",
+  "resetSession": "Reset Session",
+  "confirmReset": "Clear all Codex sessions across models and chats for “{name}”? Active turns will finish and be discarded. This cannot be undone.",
+  "modeSaved": "Session settings saved",
+  "resetDone": "Sessions reset for “{name}”",
+  "keyModeHint": "Codex CLI only. Stateless requires client history. Session shares context per key and model, expiring after 30 idle minutes by default. Use a separate key for each user.",
+  "keyDefault": "This key defaults to {mode}. This selector only changes examples. For clients without custom headers, configure"
 }

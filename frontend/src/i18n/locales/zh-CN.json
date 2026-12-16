@@ -437,5 +437,17 @@
   "gateway_chatDidNotReturnPONG": "对话未返回 PONG。",
   "gateway_expectedAnSSEResponse": "未收到预期的 SSE 响应。",
   "gateway_incompleteSSEResponseExpectedPONGFollowed": "SSE 响应不完整，应先返回 PONG，再返回 [DONE]。",
-  "gateway_cloudflareRateLimit1015AutomaticRetries": "Cloudflare 限流（1015），已停止自动重试。请稍后重试或切换至 ngrok。"
+  "gateway_cloudflareRateLimit1015AutomaticRetries": "Cloudflare 限流（1015），已停止自动重试。请稍后重试或切换至 ngrok。",
+  "codexMode": "Codex 请求模式",
+  "statelessHelp": "每次请求需携带对话历史。",
+  "sessionHelp": "同一把密钥和模型共享会话。不同窗口可分别指定 X-Session-ID。",
+  "idleMinutes": "空闲超时（分钟，1–1440）",
+  "idleSummary": "空闲 {count} 分钟后释放",
+  "editMode": "编辑模式",
+  "resetSession": "重置会话",
+  "confirmReset": "清除「{name}」下所有模型和窗口的 Codex 会话？正在进行的回答会在结束后释放。此操作无法撤销。",
+  "modeSaved": "已保存会话设置",
+  "resetDone": "已重置「{name}」的会话",
+  "keyModeHint": "仅对 Codex CLI 生效。Stateless 由客户端发送历史。Session 在同一把密钥和模型下共享上下文，默认空闲 30 分钟后释放。不同用户请使用独立密钥。",
+  "keyDefault": "当前密钥默认使用 {mode}。这里仅切换示例，无法添加请求头时请前往"
 }

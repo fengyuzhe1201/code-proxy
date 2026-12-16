@@ -6,6 +6,22 @@ Code Proxy 将本机的 Claude Code、OpenAI Codex、Gemini CLI 和云端模型�
 
 本项目由 [fengyuzhe1201](https://github.com/fengyuzhe1201) 独立维护，基于 [Rodrigo Rodrigues 的原项目](https://github.com/rodrigorodriguescosta/code-proxy)。此分支重点维护 [Codex CLI 兼容性](https://github.com/rodrigorodriguescosta/code-proxy/issues/1)、多种公网隧道和中英文控制台。
 
+## Codex 多轮对话
+
+默认 **Stateless**，每次请求独立，需要客户端传入历史。如需 **Session**，使用有效的 API Key 和明确的 Codex CLI 模型 ID，在 **API 密钥 → 编辑模式** 中选择 Session，设置空闲超时（1–1440 分钟，默认 30 分钟）。OpenAI 兼容客户端调用 `/v1/chat/completions` 无需额外请求头。如需单次覆盖密钥设置，可使用 `X-Code-Proxy-Mode: stateless` 或以下请求头。
+
+```http
+X-Code-Proxy-Mode: session
+```
+
+同一把 Key 和同一个模型默认复用一个临时只读线程。需要分开多个聊天窗口时，每个窗口指定不同的 `X-Session-ID`，可用 1–96 位英文字母、数字、点、下划线和连字符。请为不同用户分配独立密钥。共用密钥的人可以访问同一会话，不能把会话 ID 当作权限控制。
+
+- 每轮只发送新消息即可。也可发送完整历史和本轮新消息，匹配的历史会跳过，历史分叉时按传入内容重建线程。
+- 开启新对话时，单次添加 `X-Session-Reset: true`，并仅发送新提示。
+- Session 的普通请求和 SSE 共用本地 Codex app-server 线程。达到空闲超时、服务重启或本轮中断后释放，不会恢复历史。
+- 最多同时保留 8 个会话。HTTP 409 表示同一会话正在处理请求，429 表示会话已满。
+- 「快速开始」中的模式选择只更新 Python 和 cURL 示例。「重置会话」会清除该密钥下所有模型和会话 ID 的线程，正在处理的请求结束后释放。请同时在客户端新建聊天，避免再次发送旧历史。
+
 ## 安装与启动
 
 从 [Releases](https://github.com/fengyuzhe1201/code-proxy/releases/latest) 下载与你的系统匹配的 ZIP 和 `SHA256SUMS`。Apple 芯片选 `darwin-arm64`，Intel Mac 选 `darwin-amd64`。Linux 提供 amd64 和 arm64，Windows 提供 amd64。二进制文件未签名，解压前请核对 SHA-256。开发分支的新功能可能尚未包含在已发布的版本中。
@@ -43,7 +59,7 @@ cd code-proxy
 | OAuth | 在控制台授权支持的订阅账号，由客户端负责对话和工具调用。 |
 | API Key | 在服务商页面填写上游密钥及必要的 Base URL，按上游规则计费。 |
 
-Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` 读取可见模型，默认目录为 `~/.codex`。缓存不可用时会回退到内置列表。CLI 最终答复通过一个 SSE 内容块返回。实际模型以「服务商」页面为准。
+Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` 读取可见模型，默认目录为 `~/.codex`。缓存不可用时会回退到内置列表。流式请求通过本机 `codex app-server` 的标准输入输出建立独立会话，确认线程为临时只读后，将最终回答的正文增量逐段转发为 SSE。若版本仅提供完整消息，可能只收到一个正文块。非流式请求使用 `codex exec --ephemeral`。这些临时会话通常不会出现在 Codex 的对话历史中，Code Proxy 仍会记录请求和用量信息。实际模型以「服务商」页面为准。
 
 可以在「模型组合」配置备用模型，在「服务商」设置账号优先级，在「用量」「账号用量」和「日志」查看请求、Token 和费用估算。实际费用以上游账单为准。
 

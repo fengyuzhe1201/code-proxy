@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"code-proxy/modules/account"
 	"code-proxy/modules/database"
@@ -24,30 +25,19 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 			writeError(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
-	mux.HandleFunc("/api/keys/", func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Path[len("/api/keys/"):]
-		if id == "" {
-			writeError(w, "Key ID required", http.StatusBadRequest)
+	mux.HandleFunc("GET /api/keys/{id}", func(w http.ResponseWriter, r *http.Request) {
+		key, err := db.ActiveKey(r.PathValue("id"))
+		if err != nil || key == "" {
+			writeError(w, "Active key not found", 404)
 			return
 		}
-		switch r.Method {
-		case "GET":
-			key, err := db.ActiveKey(id)
-			if err != nil || key == "" {
-				writeError(w, "Active key not found", 404)
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"key": key})
-		case "PUT":
-			toggleApiKey(w, r, db, id)
-		case "DELETE":
-			deleteApiKey(w, db, id)
-		default:
-			writeError(w, "Method not allowed", http.StatusMethodNotAllowed)
-		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"key": key})
 	})
+	for _, route := range []string{"PUT /api/keys/{id}", "DELETE /api/keys/{id}", "POST /api/keys/{id}/reset-session"} {
+		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) { updateKey(w, r, db, registry) })
+	}
 
 	// Providers
 	mux.HandleFunc("/api/providers", func(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +248,56 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 
 // --- API Keys ---
 
+func updateKey(w http.ResponseWriter, r *http.Request, db *database.DB, registry *provider.Registry) {
+	id := r.PathValue("id")
+	owner, err := db.KeyOwner(id)
+	if err != nil {
+		writeError(w, "Key not found", 404)
+		return
+	}
+	// Reset, delete, pause and switching to stateless all discard prior threads.
+	var idle time.Duration
+	configure := true
+	switch r.Method {
+	case http.MethodDelete:
+		err = db.DeleteApiKey(id)
+	case http.MethodPut:
+		var req struct {
+			IsActive *bool `json:"is_active"`
+			database.KeySettings
+		}
+		if readJSON(r, &req) != nil {
+			writeError(w, "Invalid JSON", 400)
+			return
+		}
+		switch {
+		case req.IsActive != nil:
+			err = db.ToggleApiKey(id, *req.IsActive)
+			configure = !*req.IsActive
+		case req.Valid():
+			err = db.UpdateKeySettings(id, req.KeySettings)
+			if req.Mode == "session" {
+				idle = time.Duration(req.IdleMinutes) * time.Minute
+			}
+		default:
+			writeError(w, "Expected stateless or session and idle_minutes between 1 and 1440", 400)
+			return
+		}
+	}
+	if err != nil {
+		writeError(w, err.Error(), 500)
+		return
+	}
+	if configure && registry != nil {
+		p, _ := registry.Get("codex-cli")
+		if c, ok := p.(*provider.Codex); ok {
+			c.ConfigureSessions(owner, idle)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
 func listApiKeys(w http.ResponseWriter, db *database.DB, summary bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	keys, err := db.ListApiKeys()
@@ -283,7 +323,9 @@ func listApiKeys(w http.ResponseWriter, db *database.DB, summary bool) {
 func createApiKey(w http.ResponseWriter, r *http.Request, db *database.DB) {
 	var req struct {
 		Name string `json:"name"`
+		database.KeySettings
 	}
+	req.Defaults()
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, "Invalid JSON", http.StatusBadRequest)
 		return
@@ -292,7 +334,11 @@ func createApiKey(w http.ResponseWriter, r *http.Request, db *database.DB) {
 		req.Name = "Unnamed Key"
 	}
 
-	key, err := db.CreateApiKey(req.Name)
+	if !req.Valid() {
+		writeError(w, "Invalid session settings", 400)
+		return
+	}
+	key, err := db.CreateConfiguredKey(req.Name, req.KeySettings)
 	if err != nil {
 		writeError(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -301,33 +347,6 @@ func createApiKey(w http.ResponseWriter, r *http.Request, db *database.DB) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(key)
-}
-
-func toggleApiKey(w http.ResponseWriter, r *http.Request, db *database.DB, id string) {
-	var req struct {
-		IsActive bool `json:"is_active"`
-	}
-	if err := readJSON(r, &req); err != nil {
-		writeError(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-
-	if err := db.ToggleApiKey(id, req.IsActive); err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-func deleteApiKey(w http.ResponseWriter, db *database.DB, id string) {
-	if err := db.DeleteApiKey(id); err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
 // --- Providers ---

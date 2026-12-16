@@ -40,7 +40,9 @@ export const api = {
   keySummaries: () => request('/api/keys?summary=1'),
   readKey: id => request('/api/keys/' + encodeURIComponent(id)),
   listKeys: () => request('/api/keys'),
-  createKey: (name) => request('/api/keys', { method: 'POST', body: JSON.stringify({ name }) }),
+  createKey: (name, settings) => request('/api/keys', { method: 'POST', body: JSON.stringify({ name, ...settings }) }),
+  updateKey: (id, settings) => request(`/api/keys/${id}`, { method: 'PUT', body: JSON.stringify(settings) }),
+  resetSession: id => request(`/api/keys/${id}/reset-session`, { method: 'POST' }),
   toggleKey: (id, active) => request(`/api/keys/${id}`, { method: 'PUT', body: JSON.stringify({ is_active: active }) }),
   deleteKey: (id) => request(`/api/keys/${id}`, { method: 'DELETE' }),
 

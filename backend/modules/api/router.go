@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -87,8 +88,9 @@ func (s *Server) dbAuthMiddleware(next http.Handler, public bool) http.Handler {
 		// If token provided, try to set context regardless of require_key setting
 		if token != "" {
 			if s.db != nil {
-				if keyID, keyName, ok := s.db.GetApiKeyInfo(token); ok {
-					r = setApiKeyContext(r, keyID, keyName)
+				if k, ok := s.db.GetApiKeyInfo(token); ok {
+					r = setApiKeyContext(r, k.ID, k.Name)
+					r = r.WithContext(context.WithValue(r.Context(), ctxKeySettings, k.KeySettings))
 					next.ServeHTTP(w, r)
 					return
 				}

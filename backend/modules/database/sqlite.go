@@ -18,7 +18,7 @@ type DB struct {
 }
 
 func Open(path string) (*DB, error) {
-	conn, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_busy_timeout=5000")
+	conn, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -81,6 +81,8 @@ func (db *DB) migrate() error {
 
 	// Incremental migrations (ALTER TABLE - safe to re-run)
 	alterMigrations := []string{
+		`ALTER TABLE api_keys ADD COLUMN mode TEXT NOT NULL DEFAULT 'stateless'`,
+		`ALTER TABLE api_keys ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 30`,
 		`ALTER TABLE api_keys ADD COLUMN key_raw TEXT DEFAULT ''`,
 		`ALTER TABLE request_logs ADD COLUMN account_id TEXT DEFAULT ''`,
 		`ALTER TABLE request_logs ADD COLUMN estimated_cost REAL DEFAULT 0`,
@@ -157,19 +159,27 @@ func (db *DB) migrate() error {
 // --- API Keys ---
 
 func (db *DB) CreateApiKey(name string) (*ApiKey, error) {
+	return db.CreateConfiguredKey(name, KeySettings{})
+}
+
+func (db *DB) CreateConfiguredKey(name string, settings KeySettings) (*ApiKey, error) {
+	settings.Defaults()
+	if !settings.Valid() {
+		return nil, fmt.Errorf("invalid session settings")
+	}
 	id := generateID()
 	rawKey := "sk-" + generateRandom(32)
 	keyHash := hashKey(rawKey)
 
 	_, err := db.conn.Exec(
-		`INSERT INTO api_keys (id, name, key_hash, key_raw, is_active) VALUES (?, ?, ?, ?, 1)`,
-		id, name, keyHash, rawKey,
+		`INSERT INTO api_keys (id, name, key_hash, key_raw, is_active,mode,idle_minutes) VALUES (?, ?, ?, ?, 1,?,?)`,
+		id, name, keyHash, rawKey, settings.Mode, settings.IdleMinutes,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	return &ApiKey{
+	return &ApiKey{KeySettings: settings,
 		ID:        id,
 		Name:      name,
 		Key:       rawKey,
@@ -179,7 +189,7 @@ func (db *DB) CreateApiKey(name string) (*ApiKey, error) {
 }
 
 func (db *DB) ListApiKeys() ([]ApiKey, error) {
-	rows, err := db.conn.Query(`SELECT id, name, COALESCE(key_raw, ''), is_active, created_at FROM api_keys ORDER BY created_at DESC`)
+	rows, err := db.conn.Query(`SELECT id, name, COALESCE(key_raw, ''), is_active, created_at,mode,idle_minutes FROM api_keys ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +198,7 @@ func (db *DB) ListApiKeys() ([]ApiKey, error) {
 	var keys []ApiKey
 	for rows.Next() {
 		var k ApiKey
-		if err := rows.Scan(&k.ID, &k.Name, &k.Key, &k.IsActive, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Key, &k.IsActive, &k.CreatedAt, &k.Mode, &k.IdleMinutes); err != nil {
 			return nil, err
 		}
 		keys = append(keys, k)
@@ -203,17 +213,6 @@ func (db *DB) ActiveKey(id string) (string, error) {
 	return key, err
 }
 
-func (db *DB) ValidateApiKey(rawKey string) (string, bool) {
-	h := hashKey(rawKey)
-	var id string
-	var active bool
-	err := db.conn.QueryRow(`SELECT id, is_active FROM api_keys WHERE key_hash = ?`, h).Scan(&id, &active)
-	if err != nil {
-		return "", false
-	}
-	return id, active
-}
-
 func (db *DB) ToggleApiKey(id string, active bool) error {
 	_, err := db.conn.Exec(`UPDATE api_keys SET is_active = ? WHERE id = ?`, active, id)
 	return err
@@ -224,30 +223,31 @@ func (db *DB) DeleteApiKey(id string) error {
 	return err
 }
 
-func (db *DB) GetAllKeyHashes() []string {
-	rows, err := db.conn.Query(`SELECT key_hash FROM api_keys WHERE is_active = 1`)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-
-	var hashes []string
-	for rows.Next() {
-		var h string
-		rows.Scan(&h)
-		hashes = append(hashes, h)
-	}
-	return hashes
+func (db *DB) GetApiKeyInfo(rawKey string) (ApiKey, bool) {
+	var k ApiKey
+	err := db.conn.QueryRow(`SELECT id,name,mode,idle_minutes FROM api_keys WHERE key_hash=? AND is_active=1`, hashKey(rawKey)).Scan(&k.ID, &k.Name, &k.Mode, &k.IdleMinutes)
+	return k, err == nil
 }
 
-// GetApiKeyInfo returns the key ID and name for a validated raw key
-func (db *DB) GetApiKeyInfo(rawKey string) (id, name string, ok bool) {
-	h := hashKey(rawKey)
-	err := db.conn.QueryRow(`SELECT id, name FROM api_keys WHERE key_hash = ? AND is_active = 1`, h).Scan(&id, &name)
-	if err != nil {
-		return "", "", false
+func (db *DB) KeyOwner(id string) ([32]byte, error) {
+	var owner [32]byte
+	var hash string
+	if err := db.conn.QueryRow("SELECT key_hash FROM api_keys WHERE id=?", id).Scan(&hash); err != nil {
+		return owner, err
 	}
-	return id, name, true
+	if len(hash) != hex.EncodedLen(len(owner)) {
+		return owner, fmt.Errorf("invalid key hash")
+	}
+	_, err := hex.Decode(owner[:], []byte(hash))
+	return owner, err
+}
+
+func (db *DB) UpdateKeySettings(id string, v KeySettings) error {
+	if !v.Valid() {
+		return fmt.Errorf("invalid session settings")
+	}
+	_, err := db.conn.Exec("UPDATE api_keys SET mode=?,idle_minutes=? WHERE id=?", v.Mode, v.IdleMinutes, id)
+	return err
 }
 
 // --- Providers ---
@@ -708,10 +708,10 @@ func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 			"label":          label,
 			"auth_mode":      authMode,
 			"requests":       requests,
-			"input_tokens":  inTok,
-			"output_tokens": outTok,
+			"input_tokens":   inTok,
+			"output_tokens":  outTok,
 			"estimated_cost": cost,
-			"last_used_at":  lastUsedISO,
+			"last_used_at":   lastUsedISO,
 		})
 	}
 	return res
@@ -769,12 +769,12 @@ func (db *DB) GetAccountRecentRequests(accountID string, limit int, period strin
 			continue
 		}
 		res = append(res, map[string]any{
-			"model":           model,
+			"model":          model,
 			"input_tokens":   inTok,
 			"output_tokens":  outTok,
 			"estimated_cost": cost,
 			"duration_ms":    dur,
-			"created_at":      t.Format(time.RFC3339),
+			"created_at":     t.Format(time.RFC3339),
 			"key_name":       keyName,
 			"key_masked":     maskKey(keyRaw),
 			"provider":       provider,

@@ -13,7 +13,8 @@ import (
 
 // Codex is the provider for OpenAI Codex CLI
 type Codex struct {
-	workDir string
+	workDir  string
+	sessions sessionPool
 }
 
 // NewCodex creates a Codex CLI provider
@@ -125,14 +126,20 @@ func cachedCodexModels() []Model {
 }
 
 func (c *Codex) Execute(ctx context.Context, req *Request) (<-chan Event, error) {
+	model := req.Model
+	if len(model) > 0 && model[0] >= '0' && model[0] <= '9' {
+		model = mapCodexCLIModel(model)
+	}
+	if req.Session != nil {
+		return c.sessionTurn(ctx, req, model)
+	}
 	system, user := ExtractPrompt(req.RawBody)
 	prompt := strings.TrimSpace(system + "\n\n" + user)
 	if prompt == "" {
 		return nil, errors.New("Codex requires a prompt")
 	}
-	model := req.Model
-	if len(model) > 0 && model[0] >= '0' && model[0] <= '9' {
-		model = mapCodexCLIModel(model)
+	if req.Stream {
+		return c.stream(ctx, model, prompt)
 	}
 	args := []string{"exec", "--sandbox", "read-only", "--ephemeral"}
 	if model != "" {

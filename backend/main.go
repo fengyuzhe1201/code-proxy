@@ -69,7 +69,9 @@ func main() {
 	registry.Register("generic-openai", provider.NewGenericOpenAI())
 
 	// Register additional CLI providers
-	registry.Register("codex-cli", provider.NewCodex(cfg.WorkDir))
+	codex := provider.NewCodex(cfg.WorkDir)
+	defer codex.CloseSessions()
+	registry.Register("codex-cli", codex)
 	registry.Register("gemini-cli", provider.NewGeminiCLI(cfg.WorkDir))
 
 	// Account manager

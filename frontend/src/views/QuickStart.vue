@@ -208,7 +208,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(copyTimer); controller?.a
           </section>
         </div>
       </div>
-      <ClientGuide :base="url ? url + '/v1' : ''" :model="model" :remote="remote" :ready="ready" />
+      <ClientGuide :key="keyId" :key-mode="key?.mode" :base="url ? url + '/v1' : ''" :model="model" :remote="remote" :ready="ready" />
     </template>
   </div>
 </template>

@@ -32,7 +32,7 @@ func handleChat(registry *provider.Registry, acctMgr *account.Manager, defaultMo
 
 		var req ChatRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			log.Printf("[CHAT] Invalid JSON: %v | body: %.200s", err, string(body))
+			log.Printf("[CHAT] Invalid JSON: %v", err)
 			writeError(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
@@ -44,6 +44,10 @@ func handleChat(registry *provider.Registry, acctMgr *account.Manager, defaultMo
 		}
 
 		// Check if this is a combo (no "/" prefix = potential combo name)
+		if !strings.Contains(modelStr, "/") && strings.EqualFold(r.Header.Get("X-Code-Proxy-Mode"), "session") {
+			writeError(w, "Session mode requires an explicit Codex CLI model", http.StatusBadRequest)
+			return
+		}
 		if db != nil && !strings.Contains(modelStr, "/") {
 			combo, err := db.GetComboByName(modelStr)
 			if err == nil && combo != nil && len(combo.Models) > 0 {
@@ -165,6 +169,10 @@ func executeSingleModel(w http.ResponseWriter, r *http.Request, body []byte, req
 		return
 	}
 
+	session, ok := sessionOptions(w, r, providerType)
+	if !ok {
+		return
+	}
 	model := cleanModel
 	log.Printf("[CHAT] Model: %s -> %s (provider: %s, effort: %s, stream: %v)",
 		req.Model, model, providerType, effort, req.Stream)
@@ -187,10 +195,23 @@ func executeSingleModel(w http.ResponseWriter, r *http.Request, body []byte, req
 			Effort:  effort,
 			Stream:  req.Stream,
 			Account: acct,
+			Session: session,
 		}
 
 		events, err := p.Execute(r.Context(), provReq)
 		if err != nil {
+			if session != nil {
+				// Replaying an accepted turn could duplicate conversation history.
+				status := http.StatusBadGateway
+				switch err {
+				case provider.ErrSessionBusy:
+					status = http.StatusConflict
+				case provider.ErrSessionLimit:
+					status = http.StatusTooManyRequests
+				}
+				writeError(w, err.Error(), status)
+				return
+			}
 			log.Printf("[CHAT] Execute error (attempt %d): %v", attempt+1, err)
 			if acct != nil {
 				acctMgr.ReportError(acct.ID, model, 500, err.Error())
@@ -301,6 +322,11 @@ func streamResponse(w http.ResponseWriter, events <-chan provider.Event, model s
 
 		case "error":
 			log.Printf("[CHAT] Stream error: %s", event.Text)
+			// Once text has been sent the HTTP status cannot be changed. Never
+			// signal a successful finish for a truncated stream.
+			fmt.Fprint(w, "data: {\"error\":{\"message\":\"Provider stream interrupted\",\"type\":\"server_error\"}}\n\n")
+			flusher.Flush()
+			return totalText / 4, cost
 		}
 	}
 
@@ -332,6 +358,9 @@ func nonStreamResponse(w http.ResponseWriter, events <-chan provider.Event, mode
 		switch event.Type {
 		case "text":
 			fullText.WriteString(event.Text)
+		case "error":
+			writeError(w, "Provider response interrupted", http.StatusBadGateway)
+			return 0, 0
 		case "sse_chunk":
 			fullJSON = event.JSON
 		case "done":

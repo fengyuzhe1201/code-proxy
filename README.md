@@ -4,9 +4,23 @@ English · [简体中文](README.zh-CN.md)
 
 This community fork of [rodrigorodriguescosta/code-proxy](https://github.com/rodrigorodriguescosta/code-proxy) maintains Codex CLI compatibility and multi-provider tunnels, including Tailscale Funnel. The upstream main branch last changed in March 2026 when this fork was created. See [upstream issue #1](https://github.com/rodrigorodriguescosta/code-proxy/issues/1).
 
-Codex runs in read-only, ephemeral sessions. The provider reads visible models from `$CODEX_HOME/models_cache.json` (default `~/.codex`) and falls back to legacy IDs when unavailable. Use a full ID such as `cli-codex/gpt-6.3-astra` if listed. The CLI returns its final answer in a single SSE content chunk.
+Codex runs in read-only, ephemeral sessions. The provider reads visible models from `$CODEX_HOME/models_cache.json` (default `~/.codex`) and falls back to legacy IDs when unavailable. Use a full ID such as `cli-codex/gpt-6.3-astra` if listed. For streaming requests, Code Proxy starts a private `codex app-server` over stdio and forwards final-answer deltas as SSE. The server must confirm an ephemeral, read-only thread. Versions that supply only a completed answer may return a single chunk. Stateless non-streaming requests use `codex exec --ephemeral`. These sessions do not normally appear in Codex chat history. Code Proxy still records request and usage metadata.
 
 A unified proxy that lets you use **Claude Code**, **OpenAI Codex**, **Gemini** and other AI coding agents through any OpenAI-compatible client — like **Cursor**, VS Code, or any tool that speaks the OpenAI API.
+
+## Codex conversations
+
+**Stateless** is the default. Send the history with each request. For **Session** mode use an authenticated Codex CLI model such as `cli-codex/gpt-6.3-astra` and select **Session** under **API Keys → Edit mode**. Set an idle timeout of 1–1440 minutes (default 30). OpenAI-compatible clients can then use `/v1/chat/completions` without extra headers. To override the key for a request, send `X-Code-Proxy-Mode: stateless` or the following header.
+
+```http
+X-Code-Proxy-Mode: session
+```
+
+The same API key and model share one in-memory, read-only Codex thread. For separate conversations add a different `X-Session-ID` per chat (1–96 ASCII letters, digits, dots, underscores or hyphens). Give each user their own key. Anyone sharing a key can reuse its threads. IDs do not grant access on their own.
+
+Send just the next user message or an exact replay of prior text messages plus the new turn. The proxy skips matching history and rebuilds the thread if the replay diverges. To start over, include `X-Session-Reset: true` once and send only the new prompt. Both streaming and non-streaming Session requests require the local Codex app-server. Restarting the proxy, an interrupted turn or the configured idle timeout clears the thread. Up to eight sessions can be held at once. HTTP 409 means the same thread is busy, and 429 means capacity is reached.
+
+The Quick Start selector changes the Python and cURL examples only. Use **Reset Session** under API Keys to clear every thread for that key across models and session IDs. Active turns finish before disposal. Start a fresh client chat to avoid resending history.
 
 ## Why Code Proxy?
 

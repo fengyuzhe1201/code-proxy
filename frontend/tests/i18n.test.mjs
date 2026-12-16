@@ -21,7 +21,7 @@ test('both dictionaries compile and render with Vue I18n', () => {
   for (const [locale, messages] of Object.entries({ en, 'zh-CN': zh })) {
     const { t } = createI18n({ legacy: false, locale, messages: { [locale]: messages } }).global
     for (const [key, value] of Object.entries(messages)) {
-      const args = { count: '3', name: 'Codex', status: '429', time: '12:00', source: 'file' }
+      const args = { count: '3', mode: 'Session', name: 'Codex', status: '429', time: '12:00', source: 'file' }
       assert.equal(t(key, args), value.replace(/\{(\w+)\}/g, (_, p) => args[p]), key)
     }
   }
