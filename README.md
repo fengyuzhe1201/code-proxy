@@ -192,7 +192,13 @@ To run **Test connection**, save a Code Proxy API key in `~/.config/api-keys/cod
 
 Credentials come from `NGROK_AUTHTOKEN` or `TUNNEL_TOKEN`, then private files in `~/.config/api-keys/` (`ngrok.key` and `cloudflare-tunnel.key`). Existing database tokens remain readable until replaced. The dashboard saves new tokens to files and never returns the values. Stop the relevant tunnel before replacing or removing its token.
 
-The last enabled mode resumes when Code Proxy restarts. Switching stops the previous connector. Unexpected exits retry after 30 seconds with exponential backoff capped at five minutes. Cloudflare error 1015 disables retries across restarts until manual intervention. Legacy settings require an explicit first start.
+The last enabled mode resumes when Code Proxy restarts. Switching stops the previous connector. Unexpected exits retry after 5 seconds with exponential backoff capped at five minutes. Known credential and account errors stop retries. Cloudflare error 1015 disables retries across restarts until manual intervention. Legacy settings require an explicit first start.
+
+### Tunnel monitoring and macOS startup
+
+Open **Logs → Tunnel Logs** on localhost for the latest 200 events in `~/.code-proxy/tunnel-events.json`. The connector process is monitored continuously. A one-time challenge checks the local gateway and public route after connection and every five minutes. These HTTPS checks count as tunnel requests without using a model or real API key. Failures are rechecked after 15 seconds. Three consecutive failures trigger a restart, limited to one health-triggered restart per 15 minutes. Quick Tunnel URLs can change after reconnection.
+
+From an extracted macOS ZIP or the source checkout, stop any manually started instance before running `python3 scripts/launchd.py install` as the logged-in macOS user. The LaunchAgent starts at login and restarts after abnormal exits. Use `python3 scripts/launchd.py status` or `python3 scripts/launchd.py remove` to inspect or stop and uninstall it. It uses the default port and data directory and reads tokens from files, without copying your shell environment. Keep the binary in place.
 
 ## Quick start with Cursor
 

@@ -49,14 +49,16 @@ def package(tag, target, work):
     if tag.encode() not in binary.read_bytes():
         raise RuntimeError(f"Missing version for {target}")
     archive = OUT / f"code-proxy-{target}.zip"
+    files = ["LICENSE", "README.md", "README.zh-CN.md"]
+    if system == "darwin":
+        files.append("scripts/launchd.py")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(binary, binary.name)
-        z.write("LICENSE")
-        z.write("README.md")
-        z.write("README.zh-CN.md")
+        for name in files:
+            z.write(name)
         z.writestr("THIRD_PARTY_NOTICES.txt", notices(env))
     with zipfile.ZipFile(archive) as z:
-        if z.testzip() or set(z.namelist()) != {binary.name, "LICENSE", "README.md", "README.zh-CN.md", "THIRD_PARTY_NOTICES.txt"}:
+        if z.testzip() or set(z.namelist()) != {binary.name, *files, "THIRD_PARTY_NOTICES.txt"}:
             raise RuntimeError(f"Invalid archive for {target}")
         if z.read("LICENSE") != Path("LICENSE").read_bytes() or b"vue-router" not in z.read("THIRD_PARTY_NOTICES.txt"):
             raise RuntimeError(f"Missing notices for {target}")

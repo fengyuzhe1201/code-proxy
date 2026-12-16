@@ -15,6 +15,8 @@ const Funnel = "tailscale-funnel"
 
 // Check the local daemon before replacing a working connector. Do not
 // configure login, enable tailnet features or reset existing Serve rules.
+var errFunnelOffline = errors.New("Tailscale is offline. Waiting for the local daemon.")
+
 func checkFunnel(bin string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -25,7 +27,10 @@ func checkFunnel(bin string) error {
 	}
 	status, err := probe("status", "--json")
 	var node struct{ BackendState string }
-	if json.Unmarshal(status, &node) != nil || node.BackendState != "Running" || err != nil {
+	if json.Unmarshal(status, &node) != nil || node.BackendState == "Starting" || node.BackendState == "NoState" {
+		return errFunnelOffline
+	}
+	if node.BackendState != "Running" || err != nil {
 		return errors.New("Connect Tailscale on this device and sign in before starting Funnel.")
 	}
 	data, err := probe("funnel", "status", "--json")

@@ -29,6 +29,7 @@ type Settings interface {
 }
 
 type Manager struct {
+	monitor
 	probes              sync.Map
 	mu                  sync.Mutex
 	store               Settings
@@ -51,6 +52,7 @@ func validMode(mode string) bool {
 func NewManager(dataDir string, store Settings) *Manager {
 	home, _ := os.UserHomeDir()
 	m := &Manager{store: store, dir: filepath.Join(home, ".config", "api-keys"), binDir: filepath.Join(dataDir, "bin"), mode: Ngrok, state: "stopped"}
+	m.loadHistory(dataDir)
 	if store != nil {
 		if mode := store.GetSetting("tunnel_mode"); validMode(mode) {
 			m.mode = mode
@@ -83,6 +85,8 @@ func (m *Manager) AutoStart(gateway http.Handler) {
 }
 
 func (m *Manager) stopLocked() {
+	m.cancelMonitorLocked()
+	m.reason = ""
 	if m.retry != nil {
 		m.retry.Stop()
 		m.retry = nil
@@ -102,11 +106,19 @@ func (m *Manager) stopLocked() {
 	m.save("tunnel_url", "")
 }
 
-func (m *Manager) Shutdown() { m.mu.Lock(); defer m.mu.Unlock(); m.stopLocked() }
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd != nil || m.retry != nil {
+		m.event("stopped", "Shutdown")
+	}
+	m.stopLocked()
+}
 
 func (m *Manager) disableLocked() {
 	m.stopLocked()
 	m.retryDelay = 0
+	m.outage, m.cooldown = time.Time{}, time.Time{}
 	m.save("tunnel_enabled", "false")
 	m.save("tunnel_limited", "false")
 }
@@ -118,7 +130,7 @@ func (m *Manager) failLocked(state, msg string) error {
 	if state == "rate_limited" {
 		m.save("tunnel_limited", "true")
 	}
-	log.Print("[TUNNEL] ", msg)
+	m.event(state, msg)
 	return errors.New(msg)
 }
 
@@ -161,6 +173,10 @@ func (m *Manager) prepare(mode string) (bin, token string, err error) {
 
 func (m *Manager) startLocked() error {
 	bin, token, err := m.prepare(m.mode)
+	if errors.Is(err, errFunnelOffline) {
+		m.retryLocked(err.Error())
+		return err
+	}
 	if err != nil {
 		return m.failLocked("error", err.Error())
 	}
@@ -177,7 +193,7 @@ func (m *Manager) launchLocked(bin, token string) error {
 		return m.failLocked("error", "Cannot bind the local API listener. Check the port.")
 	}
 	origin := "http://" + listener.Addr().String()
-	m.server = &http.Server{Handler: m.probeGateway(m.gateway), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	m.server = &http.Server{Addr: listener.Addr().String(), Handler: m.probeGateway(m.gateway), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	go m.server.Serve(listener)
 	var cmd *exec.Cmd
 	switch m.mode {
@@ -217,6 +233,7 @@ func (m *Manager) launchLocked(bin, token string) error {
 		return m.failLocked("error", "Cannot start connector. Check executable permissions.")
 	}
 	m.cmd = cmd
+	m.event("starting", fmt.Sprintf("PID %d", cmd.Process.Pid))
 	m.state = "connecting"
 	m.message = ""
 	m.url = ""
@@ -226,6 +243,7 @@ func (m *Manager) launchLocked(bin, token string) error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.cmd == cmd && m.state == "connecting" {
+			m.reason = "Startup timeout"
 			_ = cmd.Process.Kill()
 		}
 	})
@@ -250,31 +268,24 @@ func (m *Manager) launchLocked(bin, token string) error {
 			return
 		}
 		m.cmd = nil
-		if m.mode == Funnel && m.state == "connecting" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
-			m.failLocked("error", "Funnel failed to start. Check tailscale status, HTTPS and Funnel permissions.")
-			return
+		reason := m.reason
+		if scanner.Err() != nil {
+			reason = "Connector log read failed"
 		}
-		m.stopLocked()
-		m.state = "retrying"
-		m.retryDelay = nextRetryDelay(m.retryDelay)
-		m.retryAt = time.Now().Add(m.retryDelay)
-		var retry *time.Timer
-		retry = time.AfterFunc(m.retryDelay, func() {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			if m.retry == retry {
-				m.retry = nil
-				_ = m.startLocked()
-			}
-		})
-		m.retry = retry
+		if reason == "" {
+			reason = "Connector exited"
+		}
+		if cmd.ProcessState != nil {
+			reason += " · " + cmd.ProcessState.String()
+		}
+		m.retryLocked(reason)
 	}()
 	return nil
 }
 
 func nextRetryDelay(previous time.Duration) time.Duration {
 	if previous == 0 {
-		return 30 * time.Second
+		return 5 * time.Second
 	}
 	return min(2*previous, 5*time.Minute)
 }
@@ -292,17 +303,29 @@ func (m *Manager) lineLocked(line string) {
 		url = m.funnelLineLocked(line)
 	} else if m.mode == Ngrok {
 		if code := ngrokError.FindString(line); code != "" {
-			m.failLocked("error", code+". Check your ngrok account and endpoint.")
+			switch code {
+			case "ERR_NGROK_103", "ERR_NGROK_105", "ERR_NGROK_107", "ERR_NGROK_108", "ERR_NGROK_121", "ERR_NGROK_4018", "ERR_NGROK_3208":
+				m.failLocked("error", code+". Check your ngrok account and endpoint.")
+			default:
+				if m.reason != code {
+					m.event("warning", code)
+				}
+				m.reason = code
+			}
 			return
 		}
 		var event struct{ Msg, URL string }
-		if json.Unmarshal([]byte(line), &event) != nil || event.Msg != "started tunnel" || !strings.HasPrefix(event.URL, "https://") {
+		if json.Unmarshal([]byte(line), &event) != nil || event.Msg != "started tunnel" || !validPublicURL(event.URL) {
 			return
 		}
 		url = event.URL
 	} else {
 		if limitCode.MatchString(line) && (strings.Contains(strings.ToLower(line), "error") || strings.Contains(line, "ERR")) {
 			m.failLocked("rate_limited", limitMessage)
+			return
+		}
+		if m.mode == Named && (strings.Contains(strings.ToLower(line), "provided tunnel token is not valid") || strings.Contains(line, "Unauthorized: Invalid tunnel secret")) {
+			m.failLocked("error", "Check the Cloudflare tunnel token.")
 			return
 		}
 		if m.mode == Quick {
@@ -314,7 +337,9 @@ func (m *Manager) lineLocked(line string) {
 	if url != "" && url != m.url {
 		m.url = url
 		m.state = "online"
-		m.retryDelay = 0
+		m.reason = ""
+		m.event("online", "")
+		m.monitorLocked()
 		m.save("tunnel_url", url)
 	}
 }

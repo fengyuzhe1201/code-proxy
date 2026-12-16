@@ -81,13 +81,22 @@ onUnmounted(() => clearInterval(timer))
       <section class="panel space-y-4">
         <div class="flex items-center gap-3 flex-wrap">
           <h3 class="font-semibold text-base">{{ live?.name }}</h3>
-          <span class="badge" :class="current.state" role="status">{{ t(labels[current.state]) }}</span>
+          <span class="badge" :class="current.failures ? 'error' : current.state" role="status">{{ current.failures ? t('healthDegraded') : t(labels[current.state]) }}</span>
+          <router-link to="/logs?tab=tunnel" class="text-blue-500 text-sm">{{ t('tunnelLogs') }} ↗</router-link>
           <button v-if="active" class="btn ml-auto" :disabled="busy" @click="run(api.disableTunnel)">{{ current.state === 'retrying' ? t('cancelRetry') : t('stopTunnel') }}</button>
         </div>
         <p v-if="current.message" role="alert" class="warn">{{ serverMessage(current.message) }}</p>
         <p v-if="current.state === 'retrying'" class="muted">{{ t('connectionLostNextAttemptAt') }} {{ new Date(current.retry_at).toLocaleTimeString(locale) }}.</p>
         <p v-if="current.state === 'connecting'" class="muted">{{ t('waitingForTheConnectorToEstablish') }}</p>
         <div v-if="current.url && current.state === 'online'">
+          <div class="flex flex-wrap items-center gap-3 text-xs mb-4">
+            <template v-if="current.checked_at">
+              <span :class="current.local_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('localGateway') }} · {{ t(current.local_ok ? 'healthOK' : 'failed') }}</span>
+              <span :class="current.public_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('publicRoute') }} · {{ t(!current.local_ok ? 'unchecked' : current.public_ok ? 'healthOK' : 'failed') }}</span>
+              <span class="muted">{{ t('checkedAt') }} {{ new Date(current.checked_at).toLocaleTimeString(locale) }}</span>
+            </template>
+            <span v-else class="muted">{{ t('healthPending') }}</span>
+          </div>
           <div class="muted mb-2">OpenAI Base URL</div>
           <CopySnippet :key="current.url" :text="current.url + '/v1'" :label="t('copyURL')" />
           <p class="muted mt-2">{{ t('useACodeProxyAPIKey') }}</p>

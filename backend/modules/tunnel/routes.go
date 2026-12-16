@@ -116,6 +116,9 @@ func (m *Manager) activate(mode, host string) error {
 	if err != nil {
 		return err
 	}
+	if m.cmd != nil || m.retry != nil {
+		m.event("stopped", "")
+	}
 	m.disableLocked()
 	m.mode = mode
 	m.save("tunnel_mode", mode)
@@ -133,6 +136,7 @@ func (m *Manager) status() map[string]any {
 	_, cfErr := m.binary(Quick)
 	_, tsErr := m.binary(Funnel)
 	return map[string]any{
+		"checked_at": m.checked, "local_ok": m.localOK, "public_ok": m.publicOK, "failures": m.failures,
 		"mode": m.mode, "state": m.state, "running": m.cmd != nil, "url": m.url, "message": m.message,
 		"hostname": m.hostname, "origin": "http://" + NamedOrigin, "retry_at": m.retryAt,
 		"tokens":    map[string]string{Ngrok: ng, Named: cf},
@@ -193,10 +197,14 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 		defer m.mu.Unlock()
 		var err error
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/tunnel/logs":
+			json.NewEncoder(w).Encode(m.events)
+			return
 		case "GET /api/tunnel/status":
 		case "POST /api/tunnel/enable":
 			err = m.activate(req.Mode, strings.TrimSpace(req.Hostname))
 		case "POST /api/tunnel/disable":
+			m.event("stopped", "")
 			m.disableLocked()
 		case "PUT /api/tunnel/token":
 			value := strings.TrimSpace(req.Token)

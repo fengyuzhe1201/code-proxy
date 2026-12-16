@@ -80,6 +80,12 @@ Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` �
 
 ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNEL_TOKEN`，其次读取上述目录中的 `ngrok.key` 和 `cloudflare-tunnel.key`。Tailscale 使用本机登录状态。
 
+### 隧道监控与 macOS 自动启动
+
+在本机「日志 → 隧道日志」查看最近 200 条事件，保存在 `~/.code-proxy/tunnel-events.json`。连接器异常退出后从 5 秒开始重试，间隔翻倍，最长 5 分钟。已知凭据和账号配置错误以及 Cloudflare 1015 限流会停止重试。连接后及之后每 5 分钟检查本地网关和公网地址，使用一次性凭证，不调用模型，不发送真实密钥，会计入隧道请求量。失败后每 15 秒复查，连续失败 3 次尝试重启，健康检查触发的重启每 15 分钟最多一次。Quick Tunnel 重连后地址可能变化。
+
+在 macOS 解压目录或源码目录中，先停止手动启动的实例，再以当前 macOS 用户执行 `python3 scripts/launchd.py install`。登录时自动启动，异常退出后由 launchd 重启。执行 `python3 scripts/launchd.py status` 查看状态，执行 `python3 scripts/launchd.py remove` 停止并卸载守护任务。使用默认端口和数据目录，从文件读取密钥，不复制终端环境变量，请保留程序路径。
+
 ## API 示例
 
 在本机环境中安全设置 `CODE_PROXY_API_KEY`，将 `MODEL_ID` 设置为从控制台复制的完整模型 ID。以下示例中的第二条请求会调用模型。

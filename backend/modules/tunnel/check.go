@@ -18,6 +18,23 @@ import (
 
 const probePrefix = "Bearer cp-probe-"
 
+func validPublicURL(base string) bool {
+	host, ok := strings.CutPrefix(base, "https://")
+	return ok && hostnamePattern.MatchString(host)
+}
+
+func sendProbe(req *http.Request, timeout time.Duration) (*http.Response, error) {
+	client := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return client.Do(req)
+}
+
+func (m *Manager) bindProbe(req *http.Request, p probe) string {
+	auth := probePrefix + rand.Text()
+	m.probes.Store(auth, p)
+	req.Header.Set("Authorization", auth)
+	return auth
+}
+
 // A probe is single-use and bound to one exact request. The real key stays
 // on this machine and is still checked by the regular public API middleware.
 type probe struct {
@@ -38,6 +55,11 @@ func (m *Manager) probeGateway(next http.Handler) http.Handler {
 			body, err := io.ReadAll(io.LimitReader(r.Body, int64(len(p.body)+1)))
 			if err != nil || r.Method != p.method || r.URL.RequestURI() != p.path || !bytes.Equal(body, p.body) {
 				http.Error(w, "Invalid probe", 401)
+				return
+			}
+			if p.key == "" {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusNoContent)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
@@ -68,7 +90,7 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 			return result, errors.New("Test locally from the loopback dashboard with an active key.")
 		}
 		base = "http://" + addr.String()
-	} else if !ready || !strings.HasPrefix(base, "https://") || !hostnamePattern.MatchString(strings.TrimPrefix(base, "https://")) {
+	} else if !ready || !validPublicURL(base) {
 		return result, errors.New("Reconnect the selected tunnel before testing.")
 	}
 	p := probe{method: "GET", path: "/v1/models"}
@@ -107,21 +129,20 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	if err != nil {
 		return result, errors.New("Invalid tunnel address.")
 	}
-	auth := "Bearer " + p.key
-	if !localTest {
-		auth = probePrefix + rand.Text()
-		m.probes.Store(auth, p)
+	var auth string
+	if localTest {
+		req.Header.Set("Authorization", "Bearer "+p.key)
+	} else {
+		auth = m.bindProbe(req, p)
 		defer m.probes.Delete(auth)
 	}
-	req.Header.Set("Authorization", auth)
 	if q.Mode == Ngrok {
 		req.Header.Set("ngrok-skip-browser-warning", "1")
 	}
 	if p.method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := sendProbe(req, 90*time.Second)
 	if err != nil {
 		return result, errors.New("Request failed. Check the API address and connection.")
 	}
