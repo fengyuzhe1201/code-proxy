@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -15,11 +14,12 @@ import (
 type Codex struct {
 	workDir  string
 	sessions sessionPool
+	workers  *workerPool
 }
 
 // NewCodex creates a Codex CLI provider
 func NewCodex(workDir string) *Codex {
-	return &Codex{workDir: workDir}
+	return &Codex{workDir: workDir, workers: newWorkerPool()}
 }
 
 func (c *Codex) Name() string      { return "codex-cli" }
@@ -138,30 +138,7 @@ func (c *Codex) Execute(ctx context.Context, req *Request) (<-chan Event, error)
 	if prompt == "" {
 		return nil, errors.New("Codex requires a prompt")
 	}
-	if req.Stream {
-		return c.stream(ctx, model, prompt)
-	}
-	args := []string{"exec", "--sandbox", "read-only", "--ephemeral"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	cmd := exec.CommandContext(ctx, "codex", append(args, "-")...)
-	cmd.Dir = c.workDir
-	cmd.Stdin = strings.NewReader(prompt)
-	// Plain codex exec writes the final answer to stdout and diagnostics to
-	// stderr. Check its exit status before committing an HTTP success response.
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("Codex CLI failed: %w", err)
-	}
-	if len(strings.TrimSpace(string(output))) == 0 {
-		return nil, errors.New("Codex CLI returned no output")
-	}
-	events := make(chan Event, 2)
-	events <- Event{Type: "text", Text: strings.TrimSuffix(string(output), "\n")}
-	events <- Event{Type: "done"}
-	close(events)
-	return events, nil
+	return c.stream(ctx, model, prompt)
 }
 
 func mapCodexCLIModel(cleanModel string) string {

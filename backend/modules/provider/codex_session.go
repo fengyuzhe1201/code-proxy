@@ -58,7 +58,7 @@ func (p *sessionPool) acquire(k sessionKey, idle time.Duration) (*codexSession, 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, errors.New("Codex shutting down")
+		return nil, errCodexClosed
 	}
 	if p.entries == nil {
 		p.entries = make(map[sessionKey]*codexSession)
@@ -215,6 +215,9 @@ func (c *Codex) sessionTurn(ctx context.Context, req *Request, model string) (<-
 
 // CloseSessions releases idle processes. Active turns clean up on release.
 func (c *Codex) CloseSessions() {
+	if c.workers != nil {
+		c.workers.close()
+	}
 	p := &c.sessions
 	p.mu.Lock()
 	defer p.mu.Unlock()

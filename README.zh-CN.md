@@ -8,7 +8,9 @@ Code Proxy 将本机的 Claude Code、OpenAI Codex、Gemini CLI 和云端模型�
 
 ## Codex 多轮对话
 
-默认 **Stateless**，每次请求独立，需要客户端传入历史。如需 **Session**，使用有效的 API Key 和明确的 Codex CLI 模型 ID，在 **API 密钥 → 编辑模式** 中选择 Session，设置空闲超时（1–1440 分钟，默认 30 分钟）。OpenAI 兼容客户端调用 `/v1/chat/completions` 无需额外请求头。如需单次覆盖密钥设置，可使用 `X-Code-Proxy-Mode: stateless` 或以下请求头。
+默认 **Stateless**，每次请求独立，需要客户端传入历史。代理按需启动最多 4 个 app-server 进程，每个进程一次处理一个请求，超出时排队。每次请求都新建临时只读线程。进程空闲 5 分钟、处理满 64 个线程、请求失败或线程清理失败时会被回收。Session 使用独立进程。线程隔离仅针对对话上下文，底层 CLI 账号和工作目录仍然共享。
+
+如需 **Session**，使用有效的 API Key 和明确的 Codex CLI 模型 ID，在 **API 密钥 → 编辑模式** 中选择 Session，设置空闲超时（1–1440 分钟，默认 30 分钟）。OpenAI 兼容客户端调用 `/v1/chat/completions` 无需额外请求头。如需单次覆盖密钥设置，可使用 `X-Code-Proxy-Mode: stateless` 或以下请求头。
 
 ```http
 X-Code-Proxy-Mode: session
@@ -59,7 +61,7 @@ cd code-proxy
 | OAuth | 在控制台授权支持的订阅账号，由客户端负责对话和工具调用。 |
 | API Key | 在服务商页面填写上游密钥及必要的 Base URL，按上游规则计费。 |
 
-Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` 读取可见模型，默认目录为 `~/.codex`。缓存不可用时会回退到内置列表。流式请求通过本机 `codex app-server` 的标准输入输出建立独立会话，确认线程为临时只读后，将最终回答的正文增量逐段转发为 SSE。若版本仅提供完整消息，可能只收到一个正文块。非流式请求使用 `codex exec --ephemeral`。这些临时会话通常不会出现在 Codex 的对话历史中，Code Proxy 仍会记录请求和用量信息。实际模型以「服务商」页面为准。
+Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` 读取可见模型，默认目录为 `~/.codex`。缓存不可用时会回退到内置列表。普通和流式请求都通过本机 `codex app-server` 的标准输入输出通信。确认线程为临时只读后，流式请求会将最终回答的正文增量逐段转发为 SSE。若版本仅提供完整消息，可能只收到一个正文块。这些临时会话通常不会出现在 Codex 的对话历史中，Code Proxy 仍会记录请求和用量信息。实际模型以「服务商」页面为准。
 
 可以在「模型组合」配置备用模型，在「服务商」设置账号优先级，在「用量」「账号用量」和「日志」查看请求、Token 和费用估算。实际费用以上游账单为准。
 
