@@ -9,7 +9,11 @@ permissions:
 
 jobs:
   build:
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.package.outputs.channel }}
+      lts: ${{ steps.package.outputs.lts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +28,9 @@ jobs:
       - run: npm ci
         working-directory: frontend
       - name: Build, test and verify release archives
+        id: package
         run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
           python3 scripts/release.py "$GITHUB_REF_NAME"
           cd dist
           sha256sum -c SHA256SUMS
@@ -40,6 +46,7 @@ jobs:
 
   publish:
     needs: build
+    if: needs.build.outputs.channel == 'stable' || needs.build.outputs.channel == 'preview'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,10 +58,22 @@ jobs:
       - name: Publish verified archives
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
+          LTS: ${{ needs.build.outputs.lts }}
         run: |
           cd dist
           sha256sum -c SHA256SUMS
+          title="Code Proxy $GITHUB_REF_NAME"
+          flags=(--latest)
+          if [[ "$CHANNEL" == preview ]]; then
+            title="$title Preview"
+            flags=(--prerelease --latest=false)
+          elif [[ "$LTS" == true ]]; then
+            title="$title LTS"
+          fi
+          notes="Independent fork of rodrigorodriguescosta/code-proxy. See the [changelog](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md). Verify your ZIP against SHA256SUMS before extracting. 各平台安装包均附中文指南，请先校验 SHA-256。"
+          if [[ "$GITHUB_REF_NAME" == v1.1.0 ]]; then
+            notes="This LTS build consolidates previous fork releases through v1.10.0, including SSE resumption, request deduplication and multi-tunnel failover. The old v1.1.0 has been replaced. Download a fresh ZIP and verify its checksum. 本次重整保留原 v1.10.0 的全部功能，旧版同名安装包请重新下载。"$'\n\n'"$notes"
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
-            --title "Code Proxy $GITHUB_REF_NAME" --generate-notes \
-            --notes "Independent fork of rodrigorodriguescosta/code-proxy. The dashboard supports English and Simplified Chinese. Choose your language at the bottom of the sidebar or below the sign-in form. 控制台支持简体中文和英文，可在侧栏底部或登录页切换。各平台压缩包均附中文使用指南。 Download the ZIP for your operating system and architecture, verify it against SHA256SUMS and extract it. Start Code Proxy and open http://127.0.0.1:3456 for Quick Start. Each archive includes the MIT license and third-party notices." \
-            *.zip SHA256SUMS
+            --title "$title" "${flags[@]}" --notes "$notes" *.zip SHA256SUMS

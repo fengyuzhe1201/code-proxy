@@ -1,4 +1,5 @@
 """Build and check the five release archives from the repository root."""
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ def package(tag, target, work):
     if tag.encode() not in binary.read_bytes():
         raise RuntimeError(f"Missing version for {target}")
     archive = OUT / f"code-proxy-{target}.zip"
-    files = ["LICENSE", "README.md", "README.zh-CN.md"]
+    files = ["LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md"]
     if system == "darwin":
         files.append("scripts/launchd.py")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
@@ -66,17 +67,42 @@ def package(tag, target, work):
     return hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name
 
 
-def main(tag):
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise SystemExit("Expected a stable vMAJOR.MINOR.PATCH tag")
-    env = dict(os.environ, VITE_APP_VERSION=tag)
+BASE = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+NEXT = "v1.2.0"
+
+
+def version_info(ref, now, commit, run):
+    if ref == "dev":
+        number = run or now.strftime("%H%M%S").lstrip("0") or "0"
+        if not re.fullmatch(r"0|[1-9][0-9]*", number):
+            raise ValueError("Invalid build number")
+        return f"{NEXT}-dev.{now:%Y%m%d}.{number}+{commit[:7]}", "dev"
+    if re.fullmatch(BASE, ref):
+        return ref, "stable"
+    if re.fullmatch(BASE + r"-preview\.[1-9][0-9]*", ref):
+        return ref, "preview"
+    raise ValueError("Expected dev, vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-preview.N")
+
+
+def main(ref):
+    now = datetime.now(timezone.utc)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    tag, channel = version_info(ref, now, commit, os.getenv("GITHUB_RUN_NUMBER"))
+    lts = channel == "stable" and tag.startswith("v1.1.")
+    print(f"Building {tag} ({channel})", flush=True)
+    if os.getenv("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"version={tag}", f"channel={channel}", f"lts={str(lts).lower()}", sep="\n", file=output)
+    env = dict(os.environ, VITE_APP_VERSION=tag, VITE_BUILD_COMMIT=commit,
+               VITE_BUILD_TIME=now.isoformat(timespec="seconds"), VITE_BUILD_CHANNEL=channel,
+               VITE_LTS=str(lts).lower())
     subprocess.run(["npm", "test"], cwd="frontend", check=True)
     subprocess.run(["npm", "run", "build"], cwd="frontend", env=env, check=True)
-    for name in ("index-", "chunk-About-"):
-        bundle, = (FRONTEND / "assets").glob(name + "*.js")
-        if tag not in bundle.read_text():
-            raise RuntimeError(f"Missing dashboard version in {bundle}")
+    bundles = list((FRONTEND / "assets").glob("*.js"))
+    if not any(tag in f.read_text() and commit in f.read_text() for f in bundles):
+        raise RuntimeError("Missing dashboard version or commit")
     subprocess.run(["go", "test", "./..."], cwd="backend", check=True)
+    subprocess.run(["go", "vet", "./..."], cwd="backend", check=True)
     OUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         lines = [package(tag, target, Path(work)) for target in TARGETS]

@@ -1,6 +1,7 @@
 <script setup>
 import { serverMessage } from './i18n/messages.js'
 import { ref, onMounted } from 'vue'
+import VersionBadge from './components/VersionBadge.vue'
 import LanguageSwitch from './components/LanguageSwitch.vue'
 import { useRoute } from 'vue-router'
 import { api, setDashboardToken } from './api.js'
@@ -8,7 +9,6 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
-const version = import.meta.env.VITE_APP_VERSION || 'dev'
 const route = useRoute()
 
 // Theme
@@ -104,7 +104,7 @@ const nav = [
             <img src="/favicon.svg" alt="CP" class="w-7 h-7 rounded-lg" />
             <div>
               <h1 class="text-sm font-bold leading-tight" :class="theme === 'light' ? 'text-gray-900' : 'text-white'">Code Proxy</h1>
-              <p class="text-[10px]" :class="theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ version }}</p>
+              <VersionBadge :theme="theme" class="mt-0.5" :class="theme === 'light' ? 'text-gray-600' : 'text-gray-400'" />
             </div>
           </div>
           <button @click="toggleTheme"

@@ -1,4 +1,7 @@
 {
+  "buildChannel": "发布渠道",
+  "buildCommit": "提交版本",
+  "buildTime": "构建时间",
   "diagHistory": "自动检查 · 近 24 小时",
   "diagPartial": "部分节点异常",
   "diagSystemDNS": "系统 DNS（仅供对照）",

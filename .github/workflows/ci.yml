@@ -11,36 +11,45 @@ permissions:
 
 jobs:
   build:
-    name: Build & Test
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          cache: true
           cache-dependency-path: backend/go.sum
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Build frontend
+      - run: npm ci
         working-directory: frontend
-        run: npm ci && npm test && npm run build
-
-      - name: Download Go dependencies
-        working-directory: backend
-        run: go mod download
-
-      - name: Build backend
-        working-directory: backend
-        run: go build ./...
-
-      - name: Test
-        working-directory: backend
-        run: go test ./... && go vet ./...
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test pull request
+        if: github.event_name == 'pull_request'
+        run: |
+          (cd frontend && npm test && npm run build)
+          (cd backend && go test ./... && go vet ./...)
+      - name: Build and verify Dev packages
+        id: dev
+        if: github.event_name == 'push'
+        run: |
+          python3 scripts/release.py dev
+      - name: Verify Dev archives
+        if: github.event_name == 'push'
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          unzip -q code-proxy-linux-amd64.zip code-proxy
+          test "$(./code-proxy --version)" = "${{ steps.dev.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: code-proxy-${{ steps.dev.outputs.version }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS

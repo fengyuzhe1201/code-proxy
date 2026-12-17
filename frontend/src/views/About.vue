@@ -1,17 +1,17 @@
 <script setup>
+import { build } from '../build.js'
+import VersionBadge from '../components/VersionBadge.vue'
 import PageHeader from '../components/PageHeader.vue'
 import { useI18n } from 'vue-i18n'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps({ theme: String })
-
-const version = import.meta.env.VITE_APP_VERSION || 'dev'
 </script>
 
 <template>
   <div>
-    <PageHeader :title="t('about')" :description="`Code Proxy ${version}`" />
+    <PageHeader :title="t('about')" :description="`Code Proxy ${build.version}`" />
 
     <div class="grid gap-6 xl:grid-cols-2">
       <!-- Project -->
@@ -22,9 +22,21 @@ const version = import.meta.env.VITE_APP_VERSION || 'dev'
           </div>
           <div>
             <h3 class="text-lg font-bold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">Code Proxy</h3>
-            <p class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ version }} {{ t('mitLicense') }}</p>
+            <VersionBadge :theme="props.theme" />
           </div>
         </div>
+        <dl class="my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+          <dt class="opacity-70">{{ t('buildChannel') }}</dt>
+          <dd class="capitalize">{{ build.channel }}{{ build.lts ? ' · LTS' : '' }}</dd>
+          <template v-if="build.commit">
+            <dt class="opacity-70">{{ t('buildCommit') }}</dt>
+            <dd><a class="font-mono text-blue-500 hover:underline" :href="`https://github.com/fengyuzhe1201/code-proxy/commit/${build.commit}`" :title="build.commit">{{ build.commit.slice(0, 12) }}</a></dd>
+          </template>
+          <template v-if="build.time">
+            <dt class="opacity-70">{{ t('buildTime') }}</dt>
+            <dd><time :datetime="build.time">{{ new Date(build.time).toLocaleString(locale) }}</time></dd>
+          </template>
+        </dl>
         <p class="text-sm leading-relaxed" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
           {{ t('aUnifiedProxyThatLetsYou') }}
         </p>

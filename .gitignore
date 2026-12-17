@@ -5,6 +5,7 @@ node_modules/
 .claude/
 
 # Build artifacts
+__pycache__/
 backend/embed/dist/
 backend/tmp/
 dist/

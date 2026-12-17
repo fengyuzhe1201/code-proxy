@@ -1,4 +1,7 @@
 {
+  "buildChannel": "Channel",
+  "buildCommit": "Commit",
+  "buildTime": "Built",
   "diagHistory": "Automatic checks · last 24 h",
   "diagPartial": "Partial outage",
   "diagSystemDNS": "System DNS (reference only)",
