@@ -84,7 +84,7 @@ func TestCheckModels(t *testing.T) {
 	}
 }
 
-type testKeyStore struct{ memory }
+type testKeyStore struct{ *memory }
 
 func (testKeyStore) ActiveKey(id string) (string, error) {
 	if id == "chosen" {
@@ -100,7 +100,7 @@ func TestLocalCheck(t *testing.T) {
 		w.Write([]byte(`{"data":[{"id":"example"}]}`))
 	}))
 	defer srv.Close()
-	m := &Manager{store: testKeyStore{memory{}}}
+	m := &Manager{store: testKeyStore{new(memory)}}
 	ctx := context.WithValue(context.Background(), http.LocalAddrContextKey, srv.Listener.Addr())
 	q := checkRequest{Mode: "local", Kind: "models", KeyID: "chosen"}
 	result, err := m.check(ctx, q)

@@ -2,6 +2,7 @@
 import { serverMessage } from '../i18n/messages.js'
 import { useRoute } from 'vue-router'
 import CopySnippet from '../components/CopySnippet.vue'
+import TunnelDiagnostics from '../components/TunnelDiagnostics.vue'
 import TunnelGuide from '../components/TunnelGuide.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
@@ -14,7 +15,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 defineProps({ theme: String })
 const labels = { online: 'connected', connecting: 'connecting', stopped: 'stopped', error: 'failed', rate_limited: 'rateLimited', retrying: 'reconnecting' }
-const current = ref(null)
+const fleet = ref(null)
 const selected = ref(modes[0])
 const host = ref('')
 const token = ref('')
@@ -23,17 +24,17 @@ const busy = ref(false)
 const error = ref('')
 const offline = ref(false)
 const mode = computed(() => selected.value.id)
-const source = computed(() => current.value?.tokens[mode.value])
+const current = computed(() => fleet.value?.instances[mode.value])
+const source = computed(() => fleet.value?.tokens[mode.value])
+const cards = computed(() => modes.map(item => ({ ...item, status: fleet.value.instances[item.id] })))
 const active = computed(() => current.value?.running || current.value?.state === 'retrying')
-const same = computed(() => current.value?.mode === mode.value)
-const guideURL = computed(() => same.value && current.value?.state === 'online' ? current.value.url : '')
-const live = computed(() => modes.find(m => m.id === current.value?.mode))
+const guideURL = computed(() => current.value?.state === 'online' ? current.value.url : '')
 const named = computed(() => mode.value === 'cloudflare-named')
 const needsToken = computed(() => !!selected.value.link && !source.value)
-const installed = computed(() => current.value?.installed[mode.value])
+const installed = computed(() => fleet.value?.installed[mode.value])
 let timer, seq = 0
 function choose(item) {
-  selected.value = item
+  selected.value = modes.find(m => m.id === item.id)
   token.value = ''
   edit.value = false
   error.value = ''
@@ -44,11 +45,11 @@ async function refresh() {
   try {
     const data = await api.getTunnelStatus()
     if (id !== seq) return
-    if (!current.value) {
+    if (!fleet.value) {
       choose(modes.find(m => m.id === route.query.mode) || modes.find(m => m.id === data.mode) || modes[0])
-      host.value = data.hostname || ''
+      host.value = data.instances['cloudflare-named'].hostname || ''
     }
-    current.value = data
+    fleet.value = data
     offline.value = false
   } catch { if (id === seq) offline.value = true }
 }
@@ -58,7 +59,7 @@ async function run(action) {
   ++seq
   error.value = ''
   try {
-    current.value = await action()
+    await action()
     token.value = ''
     edit.value = false
   } catch (e) { error.value = serverMessage(e.message) }
@@ -79,11 +80,24 @@ onUnmounted(() => clearInterval(timer))
     <p v-else-if="!current" class="muted">{{ t('loadingTunnelSettings') }}</p>
     <template v-if="current && !offline">
       <section class="panel space-y-4">
-        <div class="flex items-center gap-3 flex-wrap">
-          <h3 class="font-semibold text-base">{{ live?.name }}</h3>
-          <span class="badge" :class="current.failures ? 'error' : current.state" role="status">{{ current.failures ? t('healthDegraded') : t(labels[current.state]) }}</span>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-semibold text-base">{{ t('tunnelProvider') }}</h3>
           <router-link to="/logs?tab=tunnel" class="text-blue-500 text-sm">{{ t('tunnelLogs') }} ↗</router-link>
-          <button v-if="active" class="btn ml-auto" :disabled="busy" @click="run(api.disableTunnel)">{{ current.state === 'retrying' ? t('cancelRetry') : t('stopTunnel') }}</button>
+        </div>
+        <p class="muted">{{ t('parallelTunnels') }}</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <button v-for="item in cards" :key="item.id" class="choice" :aria-pressed="mode === item.id" :disabled="busy" @click="choose(item)">
+            <span class="flex gap-2 items-center font-semibold">{{ item.name }}</span>
+            <span class="muted block mt-1 mb-2">{{ t(item.note) }}</span>
+            <span class="badge" :class="item.status.failures ? 'error' : item.status.state">{{ item.status.failures ? t('healthDegraded') : t(labels[item.status.state]) }}</span>
+          </button>
+        </div>
+      </section>
+      <section class="panel space-y-4">
+        <div class="flex items-center gap-3 flex-wrap">
+          <h3 class="font-semibold text-base">{{ selected.name }}</h3>
+          <span class="badge" :class="current.failures ? 'error' : current.state" role="status">{{ current.failures ? t('healthDegraded') : t(labels[current.state]) }}</span>
+          <button v-if="active" class="btn ml-auto" :disabled="busy" @click="run(() => api.disableTunnel(mode))">{{ current.state === 'retrying' ? t('cancelRetry') : t('stopTunnel') }}</button>
         </div>
         <p v-if="current.message" role="alert" class="warn">{{ serverMessage(current.message) }}</p>
         <p v-if="current.state === 'retrying'" class="muted">{{ t('connectionLostNextAttemptAt') }} {{ new Date(current.retry_at).toLocaleTimeString(locale) }}.</p>
@@ -92,7 +106,7 @@ onUnmounted(() => clearInterval(timer))
           <div class="flex flex-wrap items-center gap-3 text-xs mb-4">
             <template v-if="current.checked_at">
               <span :class="current.local_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('localGateway') }} · {{ t(current.local_ok ? 'healthOK' : 'failed') }}</span>
-              <span :class="current.public_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('publicRoute') }} · {{ t(!current.local_ok ? 'unchecked' : current.public_ok ? 'healthOK' : 'failed') }}</span>
+              <span :class="current.public_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('publicRoute') }} · {{ t(!current.local_ok || current.unverified ? 'unchecked' : current.public_ok ? 'healthOK' : 'failed') }}</span>
               <span class="muted">{{ t('checkedAt') }} {{ new Date(current.checked_at).toLocaleTimeString(locale) }}</span>
             </template>
             <span v-else class="muted">{{ t('healthPending') }}</span>
@@ -101,23 +115,13 @@ onUnmounted(() => clearInterval(timer))
           <CopySnippet :key="current.url" :text="current.url + '/v1'" :label="t('copyURL')" />
           <p class="muted mt-2">{{ t('useACodeProxyAPIKey') }}</p>
         </div>
-        <p v-else-if="current.state === 'stopped'" class="muted">{{ t('chooseAProviderBelowToStart') }}</p>
-      </section>
-
-      <section class="panel space-y-4">
-        <h3 class="font-semibold text-base">{{ t('tunnelProvider') }}</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          <button v-for="item in modes" :key="item.id" class="choice" :aria-pressed="mode === item.id" :disabled="busy" @click="choose(item)">
-            <span class="flex gap-2 items-center font-semibold"><i></i>{{ item.name }}</span>
-            <span class="muted block mt-2">{{ t(item.note) }}</span>
-            <span v-if="item.id === 'ngrok'" class="text-xs text-blue-500">{{ t('default') }}</span>
-          </button>
-        </div>
+        <TunnelDiagnostics v-if="current.state === 'online' && current.url" :key="current.mode + current.url"
+          :mode="current.mode" :url="current.url" :snapshot="current.diagnostics" :summary="current.health_24h" />
         <p v-if="!installed" class="warn">{{ t('installTheConnectorUsingTheInstructions') }}</p>
         <p v-if="mode === 'cloudflare-quick'" class="muted">{{ t('theURLChangesOnEachStart') }}</p>
         <div v-if="named" class="space-y-2">
           <label class="block" for="hostname">{{ t('publicHostname') }}</label>
-          <input id="hostname" v-model="host" class="field w-full" placeholder="api.example.com" :disabled="busy || (active && same)" />
+          <input id="hostname" v-model="host" class="field w-full" placeholder="api.example.com" :disabled="busy || active" />
           <p class="muted">{{ t('inCloudflareRouteThisHostnameTo') }} <code>{{ current.origin }}</code>{{ t('useADedicatedConnectorTheStatus') }}</p>
         </div>
         <div v-if="selected.link" class="space-y-3">
@@ -127,7 +131,7 @@ onUnmounted(() => clearInterval(timer))
             <a :href="selected.link" target="_blank" rel="noreferrer" class="ml-auto text-blue-500 hover:underline">{{ t('getToken') }}</a>
           </div>
           <p v-if="source === 'environment'" class="muted">{{ t('changeTheEnvironmentVariableAndRestart') }}</p>
-          <p v-else-if="active && same" class="muted">{{ t('stopThisTunnelToChangeIts') }}</p>
+          <p v-else-if="active" class="muted">{{ t('stopThisTunnelToChangeIts') }}</p>
           <form v-else-if="!source || edit" class="flex gap-2 flex-wrap" @submit.prevent="run(() => api.setTunnelToken(mode, token.trim()))">
             <input type="password" v-model="token" class="field flex-1 min-w-0" autocomplete="new-password" :aria-label="t('providerToken')" :placeholder="t('pasteToken')" />
             <button class="btn" :disabled="busy || !token.trim()">{{ t('saveToken') }}</button>
@@ -139,13 +143,12 @@ onUnmounted(() => clearInterval(timer))
           </div>
         </div>
         <p v-if="error" role="alert" class="warn">{{ error }}</p>
-        <div class="flex items-center gap-3 flex-wrap pt-1" v-if="!active || !same">
-          <button class="btn primary" :disabled="busy || !installed || edit || needsToken || (named && !host.trim())" @click="start">{{ active ? t('switchToName', { name: selected.name }) : t('startTunnel') }}</button>
-          <span v-if="active" class="muted">{{ t('switchingStops') }} {{ live?.name }} {{ t('first') }}</span>
+        <div class="flex items-center gap-3 flex-wrap pt-1" v-if="!active">
+          <button class="btn primary" :disabled="busy || !installed || edit || needsToken || (named && !host.trim())" @click="start">{{ t('startTunnel') }}</button>
         </div>
       </section>
       <TunnelGuide class="panel" :key="mode + guideURL" :provider="selected" :url="guideURL"
-        :origin="current.origin" :installed="installed" :active="active" :same="same" />
+        :origin="current.origin" :installed="installed" :active="active" />
       <p class="muted">{{ t('publicAccessRequiresAnAPIKey') }}</p>
     </template>
   </div>
@@ -158,9 +161,7 @@ onUnmounted(() => clearInterval(timer))
 .panel,.choice,.btn,.field{background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .panel{padding:20px;border-radius:14px}
 .choice{padding:14px;text-align:left;align-content:start}
-.choice i{border:1px solid var(--muted);border-radius:50%;width:14px;height:14px;flex:none}
 .choice[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
-.choice[aria-pressed=true] i{border:4px solid var(--accent)}
 .btn,.field{padding:9px 13px;font-size:13px;border-radius:8px}
 .field{background:var(--inset)}
 button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}

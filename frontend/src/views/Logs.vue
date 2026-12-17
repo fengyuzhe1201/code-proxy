@@ -118,7 +118,7 @@ watch(tunnel, (active, _, onCleanup) => {
     <div v-else class="dashboard-card overflow-hidden">
       <table class="w-full text-sm">
         <thead>
-          <tr class="border-b" :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
+          <tr class="border-b border-gray-500/15">
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('modelLabelTitle') }}</th>
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
@@ -145,10 +145,7 @@ watch(tunnel, (active, _, onCleanup) => {
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('noLogsRecorded') }}</td>
           </tr>
           <tr v-for="log in logs" :key="log.id"
-              class="border-b transition-colors"
-              :class="props.theme === 'light'
-                ? 'border-gray-50 hover:bg-gray-50/50'
-                : 'border-zinc-800/50/50 hover:bg-zinc-900/20'">
+              class="border-b last:border-0 border-gray-500/15 transition-colors hover:bg-gray-500/5">
             <td class="px-4 py-2.5">
               <span class="font-mono text-xs" :class="props.theme === 'light' ? 'text-gray-800' : 'text-white'">{{ log.model }}</span>
             </td>
@@ -179,8 +176,7 @@ watch(tunnel, (active, _, onCleanup) => {
       </table>
 
       <!-- Pagination -->
-      <div v-if="total > limit" class="flex items-center justify-between px-4 py-3 border-t"
-           :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
+      <div v-if="total > limit" class="flex items-center justify-between px-4 py-3 border-t border-gray-500/15">
         <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
           {{ page * limit + 1 }}-{{ Math.min((page + 1) * limit, total) }} {{ t('of') }} {{ fmtNum(total) }}
         </span>

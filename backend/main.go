@@ -87,7 +87,7 @@ func main() {
 	if db != nil {
 		store = db
 	}
-	tunnelMgr := tunnel.NewManager(cfg.DataDir, store)
+	tunnelMgr := tunnel.NewFleet(cfg.DataDir, store)
 
 	// Create server
 	frontendFS := embed.FS()

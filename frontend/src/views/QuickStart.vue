@@ -28,15 +28,15 @@ const providerOptions = computed(() => providers.value.map(p => ({
 })))
 const keyOptions = computed(() => keys.value.map(k => ({ value: k.id, label: k.name, note: '· ' + k.id.slice(-6) })))
 const accessOptions = computed(() => methods.map(m => ({
-  value: m.id, label: m === local ? t('local') : m.name, note: t(m.note), online: tunnel.value?.mode === m.id && tunnel.value.state === 'online'
+  value: m.id, label: m === local ? t('local') : m.name, note: t(m.note), online: tunnel.value?.instances[m.id]?.state === 'online'
 })))
 const key = computed(() => keys.value.find(k => k.id === keyId.value))
 const remote = computed(() => access.value !== 'local')
 const setup = computed(() => '/tunnel?mode=' + access.value)
 const url = computed(() => {
   if (!remote.value) return window.location.origin
-  const current = tunnel.value
-  return current?.mode === access.value && current.state === 'online' ? current.url : ''
+  const current = tunnel.value?.instances[access.value]
+  return current?.state === 'online' ? current.url : ''
 })
 const ready = computed(() => !!(url.value && model.value && key.value))
 const passed = computed(() => results.value.chat?.ok || results.value.sse?.ok)

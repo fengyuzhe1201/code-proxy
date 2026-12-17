@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 func (m *Manager) keyPath(mode string) string {
@@ -99,17 +100,12 @@ func (m *Manager) writeToken(mode, value string) error {
 
 var hostnamePattern = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$`)
 
-func (m *Manager) activate(mode, host string) error {
-	if mode == "" {
-		mode = m.mode
-	}
-	if !validMode(mode) {
-		return errors.New("Unknown tunnel mode.")
-	}
+func (m *Manager) activate(host string) error {
+	mode := m.mode
 	if mode == Named && (!hostnamePattern.MatchString(host) || len(host) > 253) {
 		return errors.New("Enter the public hostname without https:// or a path.")
 	}
-	if m.cmd != nil && m.mode == mode && (mode != Named || host == m.hostname) {
+	if m.cmd != nil && (mode != Named || host == m.hostname) {
 		return nil
 	}
 	bin, token, err := m.prepare(mode)
@@ -120,8 +116,7 @@ func (m *Manager) activate(mode, host string) error {
 		m.event("stopped", "")
 	}
 	m.disableLocked()
-	m.mode = mode
-	m.save("tunnel_mode", mode)
+
 	if mode == Named {
 		m.hostname = host
 		m.save("tunnel_hostname", host)
@@ -130,17 +125,11 @@ func (m *Manager) activate(mode, host string) error {
 }
 
 func (m *Manager) status() map[string]any {
-	_, ng := m.token(Ngrok)
-	_, cf := m.token(Named)
-	_, ngErr := m.binary(Ngrok)
-	_, cfErr := m.binary(Quick)
-	_, tsErr := m.binary(Funnel)
 	return map[string]any{
-		"checked_at": m.checked, "local_ok": m.localOK, "public_ok": m.publicOK, "failures": m.failures,
+		"health_24h": m.healthSummary(), "unverified": m.unverified,
+		"diagnostics": m.selector.snapshot(), "checked_at": m.checked, "local_ok": m.localOK, "public_ok": m.publicOK, "failures": m.failures,
 		"mode": m.mode, "state": m.state, "running": m.cmd != nil, "url": m.url, "message": m.message,
 		"hostname": m.hostname, "origin": "http://" + NamedOrigin, "retry_at": m.retryAt,
-		"tokens":    map[string]string{Ngrok: ng, Named: cf},
-		"installed": map[string]bool{Ngrok: ngErr == nil, Quick: cfErr == nil, Named: cfErr == nil, Funnel: tsErr == nil},
 	}
 }
 
@@ -162,7 +151,7 @@ func local(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
 
-func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
+func (f *Fleet) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/tunnel/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -184,7 +173,91 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		if r.Method == "POST" && r.URL.Path == "/api/tunnel/test" {
+		action := r.Method + " " + r.URL.Path
+		switch action {
+		case "GET /api/tunnel/history":
+			m := f.instances[r.URL.Query().Get("mode")]
+			if m == nil {
+				fail(400, "Select a tunnel mode.")
+				return
+			}
+			m.mu.Lock()
+			samples := make([]healthSample, 0, len(m.samples))
+			for _, item := range m.samples {
+				if time.Since(item.At) < 24*time.Hour {
+					samples = append(samples, item)
+				}
+			}
+			m.mu.Unlock()
+			json.NewEncoder(w).Encode(samples)
+			return
+		case "GET /api/tunnel/logs":
+			f.history.lock.Lock()
+			events := append([]tunnelEvent{}, f.history.events...)
+			f.history.lock.Unlock()
+			json.NewEncoder(w).Encode(events)
+			return
+		case "GET /api/tunnel/status":
+			json.NewEncoder(w).Encode(f.status())
+			return
+		}
+		m := f.instances[req.Mode]
+		if action == "POST /api/tunnel/test" && req.Mode == "local" {
+			m = f.instances[Ngrok]
+		}
+		if m == nil {
+			fail(400, "Select a tunnel mode.")
+			return
+		}
+		if action == "POST /api/tunnel/diagnostics" {
+			host := m.diagnosticHost(req.Mode, req.URL)
+			if host == "" {
+				fail(409, "Reconnect the selected tunnel before testing.")
+				return
+			}
+			if !m.diagnostics.TryLock() {
+				fail(429, "Diagnostics already running.")
+				return
+			}
+			defer m.diagnostics.Unlock()
+			m.mu.Lock()
+			s := m.selector
+			m.mu.Unlock()
+			if s == nil || s.host != host {
+				fail(409, "Tunnel changed.")
+				return
+			}
+			report := s.refresh()
+			m.mu.Lock()
+			if report == nil || m.selector != s || m.server == nil {
+				m.mu.Unlock()
+				fail(409, "Tunnel changed.")
+				return
+			}
+			origin := "http://" + m.server.Addr
+			m.mu.Unlock()
+			publicOK, reason := report.result()
+			localOK := publicOK
+			if !publicOK {
+				localOK, _ = m.challenge(s.ctx, origin, nil)
+			}
+			m.mu.Lock()
+			if m.selector != s || s.snapshot() != report {
+				m.mu.Unlock()
+				fail(409, "Tunnel changed.")
+				return
+			}
+			if publicOK {
+				m.healthLocked(m.cmd, m.url, true, true, "")
+			} else {
+				// Manual failures never advance the automatic restart counter.
+				m.updateHealthLocked(localOK, false, reason)
+			}
+			m.mu.Unlock()
+			json.NewEncoder(w).Encode(report)
+			return
+		}
+		if action == "POST /api/tunnel/test" {
 			result, err := m.check(r.Context(), req.checkRequest)
 			if err != nil {
 				fail(400, err.Error())
@@ -196,15 +269,13 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		var err error
-		switch r.Method + " " + r.URL.Path {
-		case "GET /api/tunnel/logs":
-			json.NewEncoder(w).Encode(m.events)
-			return
-		case "GET /api/tunnel/status":
+		switch action {
 		case "POST /api/tunnel/enable":
-			err = m.activate(req.Mode, strings.TrimSpace(req.Hostname))
+			err = m.activate(strings.TrimSpace(req.Hostname))
 		case "POST /api/tunnel/disable":
-			m.event("stopped", "")
+			if m.cmd != nil || m.retry != nil {
+				m.event("stopped", "")
+			}
 			m.disableLocked()
 		case "PUT /api/tunnel/token":
 			value := strings.TrimSpace(req.Token)

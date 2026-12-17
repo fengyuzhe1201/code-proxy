@@ -67,6 +67,8 @@ Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` �
 
 ## 公网隧道
 
+四种隧道可同时运行。选择服务商卡片后可独立启停、复制地址和诊断网络。每条线路独立检查健康状态、重连和恢复启动。升级时仅继承原先启用的线路。快速开始可选择任一在线入口。
+
 将连接器安装到 Code Proxy 可用的 PATH，选择服务商后按页面中的「使用指南」操作。
 
 | 方式 | 配置要点 |
@@ -76,11 +78,13 @@ Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` �
 | Cloudflare Named | 创建专用隧道，配置自有主机名，路由到 `http://127.0.0.1:3457`，填写主机名和 Token。 |
 | Tailscale Funnel | 本机登录 [Tailscale](https://tailscale.com/docs/features/tailscale-funnel)，启用 MagicDNS、HTTPS 和 Funnel，确保没有其他 Serve 或 Funnel 路由占用 443。 |
 
-隧道仅转发经过认证的 `GET /v1/models` 与 `POST /v1/chat/completions`。连接器显示已连接后，还需测试公网路由。隧道页的连接测试使用本机 `~/.config/api-keys/code-proxy.key`，通过隧道发送一次性令牌。密钥目录权限应为 700，文件权限应为 600。
+隧道仅转发经过认证的 `GET /v1/models` 与 `POST /v1/chat/completions`。连接后自动验证各自的公网路由。隧道页的连接测试使用本机 `~/.config/api-keys/code-proxy.key`，通过隧道发送一次性令牌。密钥目录权限应为 700，文件权限应为 600。
 
 ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNEL_TOKEN`，其次读取上述目录中的 `ngrok.key` 和 `cloudflare-tunnel.key`。Tailscale 使用本机登录状态。
 
 ### 隧道监控与 macOS 自动启动
+
+公网探测优先通过 HTTPS 查询 Cloudflare 和 Google，必要时回退到 1.1.1.1 普通 DNS。系统解析结果仅供对照。对可达的公网 IP 逐个使用原域名校验 TLS，再用一次性凭证确认请求回到对应隧道。解析失败或无公网路由时标为未验证，不触发重启。节点异常时每 2 分钟复查。最近 24 小时的健康样本保存在内存中，进程重启后清空。结果仅反映本机网络。
 
 在本机「日志 → 隧道日志」查看最近 200 条事件，保存在 `~/.code-proxy/tunnel-events.json`。连接器异常退出后从 5 秒开始重试，间隔翻倍，最长 5 分钟。已知凭据和账号配置错误以及 Cloudflare 1015 限流会停止重试。连接后及之后每 5 分钟检查本地网关和公网地址，使用一次性凭证，不调用模型，不发送真实密钥，会计入隧道请求量。失败后每 15 秒复查，连续失败 3 次尝试重启，健康检查触发的重启每 15 分钟最多一次。Quick Tunnel 重连后地址可能变化。
 

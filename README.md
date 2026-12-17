@@ -175,7 +175,7 @@ sudo systemctl enable --now code-proxy
 
 #### Tunnel setup
 
-Install the connector on PATH, create a Code Proxy API key, and open **Tunnel** on localhost. Select one mode and click **Start tunnel**. Use **Copy URL** for the client base URL including `/v1`.
+Install the connector on PATH, create a Code Proxy API key, and open **Tunnel** on localhost. Select a provider card and click **Start tunnel**. Use **Copy URL** for the client base URL including `/v1`.
 
 | Mode | Setup |
 | --- | --- |
@@ -184,15 +184,17 @@ Install the connector on PATH, create a Code Proxy API key, and open **Tunnel** 
 | Cloudflare Named | Install cloudflared. Create a dedicated remotely managed tunnel. Route the public hostname to **http://127.0.0.1:3457**, then enter the hostname and tunnel token. Avoid running another connector with the same token. |
 | Tailscale Funnel | Install [Tailscale](https://tailscale.com/docs/features/tailscale-funnel), sign in locally and enable MagicDNS, HTTPS and Funnel for your device. Leave port 443 free in Tailscale Serve. |
 
-Tailscale uses the local CLI session without a separate token. Code Proxy starts a foreground Funnel pointing to its loopback API listener. Stopping the connector ends only that session. Existing Serve and Funnel rules are never reset. Before switching, check `tailscale status` and `tailscale funnel status --json` if the page reports a conflict.
+Tailscale uses the local CLI session without a separate token. Code Proxy starts a foreground Funnel pointing to its loopback API listener. Stopping the connector ends only that session. Existing Serve and Funnel rules are never reset. Before starting, check `tailscale status` and `tailscale funnel status --json` if the page reports a conflict.
 
-The tunnel accepts authenticated `GET /v1/models` and `POST /v1/chat/completions` only. Keep the dashboard port private. Stop any standalone agent using the same endpoint before starting. Connector health does not verify DNS or routing.
+The tunnel accepts authenticated `GET /v1/models` and `POST /v1/chat/completions` only. Keep the dashboard port private. Stop any standalone agent using the same endpoint before starting. Each online tunnel verifies its own public route.
+
+Probes query Cloudflare and Google over HTTPS, falling back to ordinary DNS at 1.1.1.1 if needed. System DNS is shown for comparison. For each reachable public IP the probe checks TLS with the original hostname and verifies a one-time challenge through the tunnel. Probes count toward tunnel traffic but never invoke a model. Inconclusive DNS or missing public routes do not trigger restarts. Degraded nodes are checked again after two minutes. The last 24 hours of health samples are kept in memory until Code Proxy exits. Results reflect this machine’s network.
 
 To run **Test connection**, save a Code Proxy API key in `~/.config/api-keys/code-proxy.key` (file mode 600, directory mode 700). The check fetches the model list through the selected HTTPS endpoint with a single-use token. The gateway validates the actual key locally. **Test chat** and **Test SSE** each send one model request and may consume quota. For an independent check, run the supplied curl example from another network.
 
 Credentials come from `NGROK_AUTHTOKEN` or `TUNNEL_TOKEN`, then private files in `~/.config/api-keys/` (`ngrok.key` and `cloudflare-tunnel.key`). Existing database tokens remain readable until replaced. The dashboard saves new tokens to files and never returns the values. Stop the relevant tunnel before replacing or removing its token.
 
-The last enabled mode resumes when Code Proxy restarts. Switching stops the previous connector. Unexpected exits retry after 5 seconds with exponential backoff capped at five minutes. Known credential and account errors stop retries. Cloudflare error 1015 disables retries across restarts until manual intervention. Legacy settings require an explicit first start.
+All four tunnels can run concurrently. Each enabled connector resumes independently after restart, with its own diagnostics, health checks and retry timer. Select any online endpoint in Quick Start. Starting or stopping a connector only affects that endpoint. Unexpected exits retry after 5 seconds with exponential backoff capped at five minutes. Known credential and account errors stop retries. Cloudflare error 1015 disables retries across restarts until manual intervention. An upgrade carries over only the previously enabled provider.
 
 ### Tunnel monitoring and macOS startup
 

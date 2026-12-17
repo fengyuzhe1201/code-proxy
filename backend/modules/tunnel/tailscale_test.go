@@ -38,16 +38,18 @@ case "$*" in
  *) exit 3;;
 esac`
 	install("tailscale", script)
-	db := memory{}
-	m := NewManager(dir, db)
-	m.AutoStart(http.NotFoundHandler())
-	defer m.Shutdown()
+	db := new(memory)
+	f := NewFleet(dir, db)
+	f.AutoStart(http.NotFoundHandler())
+	defer f.Shutdown()
 	activate := func(mode string) error {
+		m := f.instances[mode]
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.activate(mode, "")
+		return m.activate("")
 	}
 	wait := func(mode, state, url string) {
+		m := f.instances[mode]
 		t.Helper()
 		for i := 0; i < 200; i++ {
 			m.mu.Lock()
@@ -76,8 +78,11 @@ esac`
 		t.Fatal(err)
 	}
 	wait(Funnel, "online", "https://machine.example.ts.net")
+	wait(Ngrok, "online", "https://test.ngrok-free.dev")
+	m := f.instances[Funnel]
+	ng := f.instances[Ngrok]
 	m.mu.Lock()
-	if db["tunnel_mode"] != Funnel || m.writeToken(Funnel, "invalid") == nil {
+	if !m.flag("enabled") || !ng.flag("enabled") || m.writeToken(Funnel, "invalid") == nil {
 		t.Error("mode or credential handling")
 	}
 	_ = m.cmd.Process.Kill()
@@ -87,14 +92,15 @@ esac`
 		t.Fatal(err)
 	}
 	wait(Ngrok, "online", "https://test.ngrok-free.dev")
-	m.mu.Lock()
-	m.disableLocked()
-	m.mu.Unlock()
+	ng.mu.Lock()
+	ng.disableLocked()
+	ng.mu.Unlock()
+	wait(Funnel, "retrying", "")
 	wait(Ngrok, "stopped", "")
 }
 
 func TestFunnelPermission(t *testing.T) {
-	m := NewManager(t.TempDir(), nil)
+	m := NewFleet(t.TempDir(), nil).instances[Ngrok]
 	m.mode = Funnel
 	m.state = "connecting"
 	m.lineLocked("https://private.example.ts.net/")

@@ -62,11 +62,13 @@ export const api = {
   listLogs: (limit = 50, offset = 0) => request(`/api/logs?limit=${limit}&offset=${offset}`),
 
   // Tunnel
+  diagnoseTunnel: (mode, url, signal) => request('/api/tunnel/diagnostics', { method: 'POST', body: JSON.stringify({ mode, url }), signal }),
   testTunnel: (data, signal) => request('/api/tunnel/test', { method: 'POST', body: JSON.stringify(data), signal }),
+  tunnelHistory: (mode, signal) => request('/api/tunnel/history?mode=' + encodeURIComponent(mode), { signal }),
   tunnelLogs: () => request('/api/tunnel/logs'),
   getTunnelStatus: () => request('/api/tunnel/status'),
   enableTunnel: (mode, hostname) => request('/api/tunnel/enable', { method: 'POST', body: JSON.stringify({ mode, hostname }) }),
-  disableTunnel: () => request('/api/tunnel/disable', { method: 'POST' }),
+  disableTunnel: mode => request('/api/tunnel/disable', { method: 'POST', body: JSON.stringify({ mode }) }),
   setTunnelToken: (mode, token) => request('/api/tunnel/token', { method: 'PUT', body: JSON.stringify({ mode, token }) }),
   deleteTunnelToken: (mode) => request('/api/tunnel/token', { method: 'DELETE', body: JSON.stringify({ mode }) }),
 

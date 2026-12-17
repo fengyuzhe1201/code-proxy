@@ -19,7 +19,7 @@ type Server struct {
 	registry     *provider.Registry
 	acctMgr      *account.Manager
 	db           *database.DB
-	tunnel       *tunnel.Manager
+	tunnel       *tunnel.Fleet
 	defaultModel string
 	envApiKeys   []string // fallback API keys from env
 	frontendFS   fs.FS    // embedded frontend
@@ -31,7 +31,7 @@ type ServerOptions struct {
 	DefaultModel string
 	EnvApiKeys   []string
 	DB           *database.DB
-	Tunnel       *tunnel.Manager
+	Tunnel       *tunnel.Fleet
 	FrontendFS   fs.FS
 }
 

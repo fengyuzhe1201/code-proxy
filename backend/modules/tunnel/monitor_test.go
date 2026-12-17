@@ -11,15 +11,15 @@ import (
 )
 
 func TestHealthChallenge(t *testing.T) {
-	m := NewManager(t.TempDir(), nil)
+	m := NewFleet(t.TempDir(), nil).instances[Ngrok]
 	local := httptest.NewServer(m.probeGateway(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("health check reached the API") })))
 	defer local.Close()
-	if ok, _ := m.reachable(context.Background(), local.URL); !ok {
+	if ok, _ := m.challenge(context.Background(), local.URL, nil); !ok {
 		t.Fatal("gateway not verified")
 	}
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	defer other.Close()
-	if ok, _ := m.reachable(context.Background(), other.URL); ok {
+	if ok, _ := m.challenge(context.Background(), other.URL, nil); ok {
 		t.Fatal("accepted unrelated endpoint")
 	}
 }
@@ -28,7 +28,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	for _, mode := range []string{Ngrok, Named, Quick, Funnel} {
 		t.Run(mode, func(t *testing.T) {
 			d := t.TempDir()
-			m := NewManager(d, nil)
+			m := NewFleet(d, nil).instances[Ngrok]
 			m.mode = mode
 			defer m.Shutdown()
 			m.state = "online"
@@ -58,7 +58,7 @@ func TestMonitorLifecycle(t *testing.T) {
 			if m.retry != nil {
 				t.Fatal("restart loop during cooldown")
 			}
-			if len(NewManager(d, nil).events) != len(m.events) {
+			if len(NewFleet(d, nil).instances[Ngrok].events) != len(m.events) {
 				t.Fatal("events not persisted")
 			}
 		})
@@ -66,7 +66,7 @@ func TestMonitorLifecycle(t *testing.T) {
 }
 
 func TestConnectorClassifications(t *testing.T) {
-	m := NewManager(t.TempDir(), memory{})
+	m := NewFleet(t.TempDir(), new(memory)).instances[Ngrok]
 	m.state = "connecting"
 	m.lineLocked("ERR_NGROK_3200 secret-value")
 	if m.state != "connecting" || m.reason != "ERR_NGROK_3200" {
@@ -89,7 +89,7 @@ func TestConnectorClassifications(t *testing.T) {
 }
 
 func TestMonitorURLReplacement(t *testing.T) {
-	m := NewManager(t.TempDir(), nil)
+	m := NewFleet(t.TempDir(), nil).instances[Ngrok]
 	m.server = &http.Server{Addr: "127.0.0.1:1"}
 	defer m.Shutdown()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -107,11 +107,12 @@ func TestMonitorURLReplacement(t *testing.T) {
 }
 
 func TestHistoryBoundAndLocalAccess(t *testing.T) {
-	m := NewManager(t.TempDir(), nil)
+	f := NewFleet(t.TempDir(), nil)
+	m := f.instances[Ngrok]
 	m.events = make([]tunnelEvent, historyLimit)
 	m.event("verified", "")
 	mux := http.NewServeMux()
-	m.RegisterRoutes(mux)
+	f.RegisterRoutes(mux)
 	for _, tc := range []struct {
 		addr   string
 		status int

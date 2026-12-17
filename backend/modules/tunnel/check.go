@@ -23,8 +23,19 @@ func validPublicURL(base string) bool {
 	return ok && hostnamePattern.MatchString(host)
 }
 
-func sendProbe(req *http.Request, timeout time.Duration) (*http.Response, error) {
-	client := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func (m *Manager) sendProbe(req *http.Request, timeout time.Duration) (*http.Response, error) {
+	client := http.Client{Timeout: timeout, CheckRedirect: noRedirect}
+	if req.URL.Scheme == "https" {
+		m.mu.Lock()
+		s := m.selector
+		m.mu.Unlock()
+		if s == nil || s.host != req.URL.Hostname() {
+			return nil, errors.New("tunnel changed")
+		}
+		client.Transport = s.transport
+	}
 	return client.Do(req)
 }
 
@@ -142,7 +153,7 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	if p.method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := sendProbe(req, 90*time.Second)
+	resp, err := m.sendProbe(req, 90*time.Second)
 	if err != nil {
 		return result, errors.New("Request failed. Check the API address and connection.")
 	}

@@ -29,6 +29,8 @@ type Settings interface {
 }
 
 type Manager struct {
+	*history
+	diagnostics sync.Mutex
 	monitor
 	probes              sync.Map
 	mu                  sync.Mutex
@@ -45,27 +47,6 @@ type Manager struct {
 	retryAt             time.Time
 }
 
-func validMode(mode string) bool {
-	return mode == Ngrok || mode == Quick || mode == Named || mode == Funnel
-}
-
-func NewManager(dataDir string, store Settings) *Manager {
-	home, _ := os.UserHomeDir()
-	m := &Manager{store: store, dir: filepath.Join(home, ".config", "api-keys"), binDir: filepath.Join(dataDir, "bin"), mode: Ngrok, state: "stopped"}
-	m.loadHistory(dataDir)
-	if store != nil {
-		if mode := store.GetSetting("tunnel_mode"); validMode(mode) {
-			m.mode = mode
-		}
-		m.hostname = store.GetSetting("tunnel_hostname")
-		if store.GetSetting("tunnel_limited") == "true" && (m.mode == Quick || m.mode == Named) {
-			m.state = "rate_limited"
-			m.message = limitMessage
-		}
-	}
-	return m
-}
-
 func (m *Manager) save(k, v string) {
 	if m.store != nil {
 		if err := m.store.SetSetting(k, v); err != nil {
@@ -79,7 +60,7 @@ func (m *Manager) AutoStart(gateway http.Handler) {
 	defer m.mu.Unlock()
 	m.gateway = gateway
 	// A legacy Quick Tunnel preference must not publish through another account.
-	if m.store != nil && m.store.GetSetting("tunnel_mode") == m.mode && m.store.GetSetting("tunnel_enabled") == "true" && m.state != "rate_limited" {
+	if m.flag("enabled") && m.state != "rate_limited" {
 		_ = m.startLocked()
 	}
 }
@@ -92,7 +73,7 @@ func (m *Manager) stopLocked() {
 		m.retry = nil
 	}
 	if m.cmd != nil {
-		_ = m.cmd.Process.Kill()
+		stopProcess(m.cmd)
 		m.cmd = nil
 	}
 	if m.server != nil {
@@ -103,7 +84,6 @@ func (m *Manager) stopLocked() {
 	m.state = "stopped"
 	m.url = ""
 	m.message = ""
-	m.save("tunnel_url", "")
 }
 
 func (m *Manager) Shutdown() {
@@ -119,8 +99,8 @@ func (m *Manager) disableLocked() {
 	m.stopLocked()
 	m.retryDelay = 0
 	m.outage, m.cooldown = time.Time{}, time.Time{}
-	m.save("tunnel_enabled", "false")
-	m.save("tunnel_limited", "false")
+	m.save("tunnel_"+m.mode+"_enabled", "false")
+	m.save("tunnel_"+m.mode+"_limited", "false")
 }
 
 func (m *Manager) failLocked(state, msg string) error {
@@ -128,7 +108,7 @@ func (m *Manager) failLocked(state, msg string) error {
 	m.state = state
 	m.message = msg
 	if state == "rate_limited" {
-		m.save("tunnel_limited", "true")
+		m.save("tunnel_"+m.mode+"_limited", "true")
 	}
 	m.event(state, msg)
 	return errors.New(msg)
@@ -155,7 +135,6 @@ func (m *Manager) binary(mode string) (string, error) {
 	return "", fmt.Errorf("Install %s and add it to PATH.", name)
 }
 
-// Validate the new connector before stopping a working tunnel.
 func (m *Manager) prepare(mode string) (bin, token string, err error) {
 	bin, err = m.binary(mode)
 	if err != nil {
@@ -224,6 +203,7 @@ func (m *Manager) launchLocked(bin, token string) error {
 	if env := tokenEnv(m.mode); env != "" {
 		cmd.Env = append(cmd.Env, env+"="+token)
 	}
+	prepareProcess(cmd)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return m.failLocked("error", "Cannot read connector output.")
@@ -238,13 +218,13 @@ func (m *Manager) launchLocked(bin, token string) error {
 	m.message = ""
 	m.url = ""
 	m.retryAt = time.Time{}
-	m.save("tunnel_enabled", "true")
+	m.save("tunnel_"+m.mode+"_enabled", "true")
 	timer := time.AfterFunc(90*time.Second, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.cmd == cmd && m.state == "connecting" {
 			m.reason = "Startup timeout"
-			_ = cmd.Process.Kill()
+			stopProcess(cmd)
 		}
 	})
 	go func() {
@@ -258,7 +238,7 @@ func (m *Manager) launchLocked(bin, token string) error {
 			m.mu.Unlock()
 		}
 		if scanner.Err() != nil {
-			_ = cmd.Process.Kill()
+			stopProcess(cmd)
 		}
 		_ = cmd.Wait()
 		timer.Stop()
@@ -340,6 +320,5 @@ func (m *Manager) lineLocked(line string) {
 		m.reason = ""
 		m.event("online", "")
 		m.monitorLocked()
-		m.save("tunnel_url", url)
 	}
 }

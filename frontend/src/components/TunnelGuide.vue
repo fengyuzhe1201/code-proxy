@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 
 const props = defineProps({
-  provider: Object, url: String, origin: String, installed: Boolean, active: Boolean, same: Boolean
+  provider: Object, url: String, origin: String, installed: Boolean, active: Boolean
 })
 const mode = props.provider.id
 const quick = mode === 'cloudflare-quick'
@@ -97,7 +97,7 @@ const curl = computed(() => 'curl -fsS "' + base.value + '/models" -H "Authoriza
       <li>
         <h4>{{ t('startTunnel') }}</h4>
         <p v-if="url">{{ t('connectedChoose') }} <b>{{ t('copyURL') }}</b> {{ t('aboveOrCopyTheBaseURL') }}</p>
-        <p v-else><template v-if="!same || !active">{{ t('choose') }} <b>{{ active ? t('switchToName', { name: provider.name }) : t('startTunnel') }}</b> {{ t('above') }} </template>{{ t('waitFor') }} <b>{{ t('connected') }}</b>{{ t('thenChoose') }} <b>{{ t('copyURL') }}</b>{{ t('codeProxyManagesTheConnector') }}</p>
+        <p v-else><template v-if="!active">{{ t('choose') }} <b>{{ t('startTunnel') }}</b> {{ t('above') }} </template>{{ t('waitFor') }} <b>{{ t('connected') }}</b>{{ t('thenChoose') }} <b>{{ t('copyURL') }}</b>{{ t('codeProxyManagesTheConnector') }}</p>
       </li>
       <li>
         <h4>{{ t('cursorConfiguration') }} <span>{{ url ? t('currentBaseURL') : t('exampleOnly') }}</span></h4>
