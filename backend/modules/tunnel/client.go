@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +25,9 @@ func RunClient(origins []string) error {
 		return err
 	}
 	defer c.transport.CloseIdleConnections()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.monitorRoutes(ctx)
 	server := http.Server{Addr: "127.0.0.1:3458", Handler: c, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	fmt.Println("Code Proxy client listening on http://127.0.0.1:3458/v1")
 	return server.ListenAndServe()
@@ -29,7 +35,8 @@ func RunClient(origins []string) error {
 
 type clientRoutes struct {
 	proxy     httputil.ReverseProxy
-	hosts     []string
+	routes    []*clientRoute
+	last      atomic.Pointer[clientRoute]
 	transport *http.Transport
 }
 
@@ -40,14 +47,16 @@ func newClientRoutes(origins []string) (*clientRoutes, error) {
 	c := &clientRoutes{transport: &http.Transport{
 		DialTLSContext: clientDial, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8,
 	}}
+	seen := make(map[string]bool)
 	for _, origin := range origins {
 		base := strings.TrimSuffix(strings.TrimSuffix(origin, "/"), "/v1")
 		if !validPublicURL(base) {
 			return nil, errors.New("expected a trusted HTTPS tunnel URL with no credentials or query parameters")
 		}
 		host := strings.ToLower(strings.TrimPrefix(base, "https://"))
-		if !slices.Contains(c.hosts, host) {
-			c.hosts = append(c.hosts, host)
+		if !seen[host] {
+			seen[host] = true
+			c.routes = append(c.routes, newClientRoute(host))
 		}
 	}
 	c.proxy = httputil.ReverseProxy{
@@ -55,14 +64,7 @@ func newClientRoutes(origins []string) (*clientRoutes, error) {
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme = "https"
 			p.Out.Header.Del("Cookie")
-
 			p.Out.Header.Set("ngrok-skip-browser-warning", "1")
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				return errors.New("tunnel redirect refused")
-			}
-			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { http.Error(w, "tunnel unavailable", 502) },
 	}
@@ -113,19 +115,48 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		defer r.Body.Close()
 	}
-	for i, host := range c.hosts {
-		req := r.Clone(r.Context())
-		req.URL.Host, req.Host = host, host
+	for _, route := range c.routes {
+		window := route.active.Load()
+		if window == nil {
+			continue
+		}
+		// Refuse to switch once the transport has acquired a connection, even
+		// if a later internal redial returns a dialFailure.
+		var connected atomic.Bool
+		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+		req := r.Clone(httptrace.WithClientTrace(r.Context(), trace))
+		req.URL.Host, req.Host = route.host, route.host
+		req.GetBody = nil
 		if r.Body != nil && r.Body != http.NoBody {
 			req.Body = io.NopCloser(r.Body)
 		}
 		resp, err := c.transport.RoundTrip(req)
-		var failed dialFailure
-		if !errors.As(err, &failed) || r.Context().Err() != nil || i == len(c.hosts)-1 {
+		if r.Context().Err() != nil {
 			return resp, err
 		}
+		if err == nil {
+			switch {
+			case resp.StatusCode/100 == 3:
+				resp.Body.Close()
+				window.trip("redirect refused")
+				return nil, errors.New("tunnel redirect refused")
+			case gatewayFailure(resp) || (req.Method == http.MethodGet && resp.StatusCode == http.StatusNotFound):
+				window.trip("gateway unavailable")
+			case resp.StatusCode/100 == 2:
+				if c.last.Swap(route) != route {
+					log.Printf("[CLIENT] serving requests via %s", route.host)
+				}
+				resp.Body = &routeBody{ReadCloser: resp.Body, window: window, ctx: r.Context()}
+			}
+			return resp, nil
+		}
+		window.trip("transport failure")
+		var failed dialFailure
+		if connected.Load() || !errors.As(err, &failed) {
+			return nil, err
+		}
 	}
-	return nil, errors.New("no client routes")
+	return nil, errors.New("all client routes unavailable")
 }
 
 func (c *clientRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) {

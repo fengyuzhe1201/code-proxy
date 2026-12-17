@@ -22,7 +22,7 @@ func TestClientLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.hosts) != 1 {
+	if len(c.routes) != 1 {
 		t.Fatal("duplicate origins")
 	}
 	for _, v := range []struct {
@@ -40,7 +40,10 @@ func TestClientLimits(t *testing.T) {
 }
 
 func TestClientFailover(t *testing.T) {
-	for _, status := range []string{"200 OK", "503 Unavailable", "302 Found", "disconnect"} {
+	for status, want := range map[string]int{
+		"200 OK": 200, "503 Unavailable": 503, "502 Bad Gateway": 502, "504 Gateway Timeout": 504,
+		"429 Too Many Requests": 429, "302 Found": 502, "disconnect": 502,
+	} {
 		t.Run(status, func(t *testing.T) {
 			c, err := newClientRoutes([]string{"https://one.example", "https://two.example", "https://three.example"})
 			if err != nil {
@@ -74,7 +77,9 @@ func TestClientFailover(t *testing.T) {
 			r.Header.Set("Cookie", "private=1")
 			w := httptest.NewRecorder()
 			c.ServeHTTP(w, r)
-			want := map[string]int{"200 OK": 200, "503 Unavailable": 503, "302 Found": 502, "disconnect": 502}[status]
+			if !c.routes[0].isOpen() || c.routes[1].isOpen() != (want >= 500) || c.routes[2].isOpen() {
+				t.Fatal("unexpected circuit state")
+			}
 			if w.Code != want || len(received) != 1 || <-received != "two.example:ping:" {
 				t.Fatal(w.Code, w.Body.String())
 			}

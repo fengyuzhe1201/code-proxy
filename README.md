@@ -210,7 +210,9 @@ On the machine making requests, run the same binary with one to four trusted HTT
 ./code-proxy --client https://primary.example/v1 https://backup.example/v1
 ```
 
-Keep the command running. Set your local API client's base URL to `http://127.0.0.1:3458/v1` and use your Code Proxy API key. Only clients able to access this loopback address can use it. The client connects directly, races public IPs with TLS hostname verification, and reuses connections. Funnel uses public DNS. Only a dial failure permits trying the next configured host. HTTP errors and interrupted streams are never replayed. Each listed endpoint can receive your key and prompt. Remove expired or reassigned tunnel URLs.
+Keep the command running. Set your local API client's base URL to `http://127.0.0.1:3458/v1` and use your Code Proxy API key. Only clients able to access this loopback address can use it. The client connects directly, races public IPs with TLS hostname verification, and reuses connections. Funnel uses public DNS. A request can switch hosts only if dialing fails before HTTP is sent. Gateway errors and broken streams affect subsequent requests. The client never replays a submitted model request. Each listed endpoint can receive your key and prompt. Remove expired or reassigned tunnel URLs.
+
+Each endpoint has its own circuit breaker. The client selects the first available endpoint in configuration order. Every minute it checks each healthy endpoint with an unauthenticated `GET /v1/models` and expects the Code Proxy missing-key response (HTTP 401). Checks consume tunnel traffic without calling a model. An open circuit is probed after five seconds. Each failure doubles the delay up to one minute. Two consecutive successful probes restore the endpoint’s priority for new requests without moving active streams. If every circuit is open, requests fail fast with HTTP 502. The client logs route changes to the terminal and resets its circuit state on restart.
 
 ### Codex latency
 
