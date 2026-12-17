@@ -7,6 +7,7 @@ import TunnelGuide from '../components/TunnelGuide.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 import PageHeader from '../components/PageHeader.vue'
+import { tunnelRoutes, downloadRoutes } from '../clientConfig.js'
 import { modes } from '../tunnels.js'
 import { useI18n } from 'vue-i18n'
 
@@ -16,6 +17,7 @@ const route = useRoute()
 defineProps({ theme: String })
 const labels = { online: 'connected', connecting: 'connecting', stopped: 'stopped', error: 'failed', rate_limited: 'rateLimited', retrying: 'reconnecting' }
 const fleet = ref(null)
+const exportable = computed(() => tunnelRoutes(fleet.value?.instances || {}, modes))
 const selected = ref(modes[0])
 const host = ref('')
 const token = ref('')
@@ -75,7 +77,9 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <div class="tunnels space-y-6" :class="{ light: theme === 'light' }">
-    <PageHeader :title="t('tunnels')" :description="t('connectRemoteClientsToYourLocal')" />
+    <PageHeader :title="t('tunnels')" :description="t('connectRemoteClientsToYourLocal')">
+      <button class="btn" v-if="exportable.length" @click="downloadRoutes(exportable)">{{ t('clExport') }}</button>
+    </PageHeader>
     <p v-if="offline" role="alert" class="warn">{{ t('cannotReachCodeProxyCheckingAgain') }}</p>
     <p v-else-if="!current" class="muted">{{ t('loadingTunnelSettings') }}</p>
     <template v-if="current && !offline">

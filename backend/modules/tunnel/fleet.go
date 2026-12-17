@@ -12,12 +12,14 @@ var modes = [...]string{Ngrok, Quick, Named, Funnel}
 // The registry is immutable after construction. Each instance owns its own
 // listener, process, probes, retry timer, selector and lifecycle lock.
 type Fleet struct {
+	client    *clientManager
 	instances map[string]*Manager
 	history   *history
 }
 
 func NewFleet(dataDir string, store Settings) *Fleet {
 	f := &Fleet{instances: make(map[string]*Manager), history: &history{}}
+	f.client = newClientManager(dataDir)
 	f.history.loadHistory(dataDir)
 	home, _ := os.UserHomeDir()
 	for _, mode := range modes {
@@ -48,11 +50,13 @@ func (m *Manager) flag(name string) bool {
 }
 
 func (f *Fleet) AutoStart(gateway http.Handler) {
+	f.client.autoStart()
 	for _, mode := range modes {
 		f.instances[mode].AutoStart(gateway)
 	}
 }
 func (f *Fleet) Shutdown() {
+	f.client.stop()
 	for _, mode := range modes {
 		f.instances[mode].Shutdown()
 	}

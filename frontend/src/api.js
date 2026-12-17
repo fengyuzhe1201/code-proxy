@@ -61,6 +61,10 @@ export const api = {
   // Logs
   listLogs: (limit = 50, offset = 0) => request(`/api/logs?limit=${limit}&offset=${offset}`),
 
+  clientStatus: () => request('/api/client/status'),
+  clientAction: action => request('/api/client/' + action, { method: 'POST' }),
+  saveClient: config => request('/api/client/config', { method: 'PUT', body: JSON.stringify(config) }),
+
   // Tunnel
   diagnoseTunnel: (mode, url, signal) => request('/api/tunnel/diagnostics', { method: 'POST', body: JSON.stringify({ mode, url }), signal }),
   testTunnel: (data, signal) => request('/api/tunnel/test', { method: 'POST', body: JSON.stringify(data), signal }),

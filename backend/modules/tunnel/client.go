@@ -13,9 +13,16 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
+
+const clientAddr = "127.0.0.1:3458"
+
+func clientServer(c *clientRoutes) *http.Server {
+	return &http.Server{Addr: clientAddr, Handler: c, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+}
 
 // RunClient runs on the caller's machine. Only explicitly configured origins
 // can receive credentials. The dashboard and the server database are not needed.
@@ -28,16 +35,25 @@ func RunClient(origins []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c.monitorRoutes(ctx)
-	server := http.Server{Addr: "127.0.0.1:3458", Handler: c, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+	server := clientServer(c)
 	fmt.Println("Code Proxy client listening on http://127.0.0.1:3458/v1")
 	return server.ListenAndServe()
 }
 
 type clientRoutes struct {
 	proxy     httputil.ReverseProxy
+	mu        sync.RWMutex
 	routes    []*clientRoute
 	last      atomic.Pointer[clientRoute]
 	transport *http.Transport
+}
+
+func clientHost(origin string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(origin), "/"), "/v1")
+	if !validPublicURL(base) || len(base) > 261 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimPrefix(base, "https://"))
 }
 
 func newClientRoutes(origins []string) (*clientRoutes, error) {
@@ -49,11 +65,11 @@ func newClientRoutes(origins []string) (*clientRoutes, error) {
 	}}
 	seen := make(map[string]bool)
 	for _, origin := range origins {
-		base := strings.TrimSuffix(strings.TrimSuffix(origin, "/"), "/v1")
-		if !validPublicURL(base) {
+		host := clientHost(origin)
+		if host == "" {
 			return nil, errors.New("expected a trusted HTTPS tunnel URL with no credentials or query parameters")
 		}
-		host := strings.ToLower(strings.TrimPrefix(base, "https://"))
+
 		if !seen[host] {
 			seen[host] = true
 			c.routes = append(c.routes, newClientRoute(host))
@@ -115,7 +131,7 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		defer r.Body.Close()
 	}
-	for _, route := range c.routes {
+	for _, route := range c.ordered() {
 		window := route.active.Load()
 		if window == nil {
 			continue
@@ -160,7 +176,7 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (c *clientRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	localHost := r.Host == "127.0.0.1:3458" || r.Host == "localhost:3458"
+	localHost := r.Host == clientAddr || r.Host == "localhost:3458"
 	if !localHost || r.URL.IsAbs() || r.Header.Get("Origin") != "" || r.Header.Get("Upgrade") != "" {
 		http.Error(w, "loopback API clients only", 403)
 		return

@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/providers', component: () => import('./views/Providers.vue') },
     { path: '/combos', component: () => import('./views/Combos.vue') },
     { path: '/tunnel', component: () => import('./views/Tunnel.vue') },
+    { path: '/client', component: () => import('./views/Client.vue') },
     { path: '/logs', component: () => import('./views/Logs.vue') },
     { path: '/settings', component: () => import('./views/Settings.vue') },
     { path: '/accounts', component: () => import('./views/AccountUsage.vue') },

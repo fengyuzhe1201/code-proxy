@@ -202,7 +202,15 @@ Open **Logs → Tunnel Logs** on localhost for the latest 200 events in `~/.code
 
 From an extracted macOS ZIP or the source checkout, stop any manually started instance before running `python3 scripts/launchd.py install` as the logged-in macOS user. The LaunchAgent starts at login and restarts after abnormal exits. Use `python3 scripts/launchd.py status` or `python3 scripts/launchd.py remove` to inspect or stop and uninstall it. It uses the default port and data directory and reads tokens from files, without copying your shell environment. Keep the binary in place.
 
-### Optional client for slow tunnel connections
+### Client dashboard
+
+Open **Client** on the computer running your IDE. Choose **Add route**, **Use local tunnels**, or **Import** a JSON file exported from **Tunnel → Export client routes** on the server. Check every address, drag or use the arrows to order up to four routes, save, then click **Start client**. Use `http://127.0.0.1:3458/v1` with your remote Code Proxy API key. The dashboard and standalone client share this port. Run only one at a time.
+
+The first available route is selected for new requests. The last successful route can differ until the next request. **Check all** runs credential-free health probes. Watch the status, latency, failure reason and retry countdown. Editing priorities preserves current streams and each retained endpoint’s circuit state. Stopping the client closes active connections.
+
+**Start automatically** restores forwarding when Code Proxy starts. For macOS login startup, install the LaunchAgent described above once. Stopping the client does not change this preference. The local configuration is stored in `client.json` under the data directory. Exported JSON contains the schema version, names and URLs in priority order. Neither API keys nor startup preferences are exported. Imported changes require review and Save.
+
+### Standalone client
 
 On the machine making requests, run the same binary with one to four trusted HTTPS endpoints for **the same proxy**. Replace the examples before use.
 

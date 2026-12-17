@@ -152,6 +152,7 @@ func local(r *http.Request) bool {
 }
 
 func (f *Fleet) RegisterRoutes(mux *http.ServeMux) {
+	mux.Handle("/api/client/", f.client)
 	mux.HandleFunc("/api/tunnel/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
