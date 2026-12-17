@@ -131,27 +131,9 @@ func executeSingleModelForCombo(w http.ResponseWriter, r *http.Request, body []b
 			acctMgr.ReportSuccess(acct.ID, cleanModel)
 		}
 
-		accountID := ""
-		if acct != nil {
-			accountID = acct.ID
-		}
-
-		var outputTokens int
-		var cost float64
-		if req.Stream {
-			outputTokens, cost = streamResponse(w, events, cleanModel, req.Model)
-		} else {
-			outputTokens, cost = nonStreamResponse(w, events, cleanModel, req.Model)
-		}
-
-		if db != nil {
-			durationMs := time.Since(startTime).Milliseconds()
-			if cost == 0 {
-				inRate, outRate := database.ModelCostRates(cleanModel)
-				cost = float64(inputTokens)/1_000_000*inRate + float64(outputTokens)/1_000_000*outRate
-			}
-			db.LogRequest(apiKeyID, providerType, cleanModel, effort, accountID, inputTokens, outputTokens, cost, durationMs)
-		}
+		finishChat(w, events, req.Model, provReq, db, database.RequestLog{
+			ApiKeyID: apiKeyID, Provider: providerType, Model: cleanModel, Effort: effort, InputTokens: inputTokens,
+		}, startTime)
 		return nil
 	}
 
@@ -225,28 +207,9 @@ func executeSingleModel(w http.ResponseWriter, r *http.Request, body []byte, req
 			acctMgr.ReportSuccess(acct.ID, model)
 		}
 
-		accountID := ""
-		if acct != nil {
-			accountID = acct.ID
-		}
-
-		var outputTokens int
-		var cost float64
-		if req.Stream {
-			outputTokens, cost = streamResponse(w, events, model, req.Model)
-		} else {
-			outputTokens, cost = nonStreamResponse(w, events, model, req.Model)
-		}
-
-		// Log the request
-		if db != nil {
-			durationMs := time.Since(startTime).Milliseconds()
-			if cost == 0 {
-				inRate, outRate := database.ModelCostRates(model)
-				cost = float64(inputTokens)/1_000_000*inRate + float64(outputTokens)/1_000_000*outRate
-			}
-			db.LogRequest(apiKeyID, providerType, model, effort, accountID, inputTokens, outputTokens, cost, durationMs)
-		}
+		finishChat(w, events, req.Model, provReq, db, database.RequestLog{
+			ApiKeyID: apiKeyID, Provider: providerType, Model: model, Effort: effort, InputTokens: inputTokens,
+		}, startTime)
 		return
 	}
 
@@ -467,4 +430,34 @@ func extractChunkTextLen(jsonStr string) int {
 		return len(chunk.Choices[0].Delta.Content)
 	}
 	return 0
+}
+
+// Both combo and direct requests log the same server-side phases. For
+// Codex, Execute returns only after streamTurn receives the first text.
+func finishChat(w http.ResponseWriter, events <-chan provider.Event, original string, req *provider.Request, db *database.DB, l database.RequestLog, start time.Time) {
+	if req.Account != nil {
+		l.AccountID = req.Account.ID
+	}
+	if l.Provider == "codex-cli" {
+		l.FirstTextMs = time.Since(start).Milliseconds()
+		l.AcquireMs = req.AcquireMS
+		l.Worker = "new"
+		if req.WorkerReused {
+			l.Worker = "reused"
+		}
+	}
+	if req.Stream {
+		l.OutputTokens, l.EstimatedCost = streamResponse(w, events, l.Model, original)
+	} else {
+		l.OutputTokens, l.EstimatedCost = nonStreamResponse(w, events, l.Model, original)
+	}
+	if db == nil {
+		return
+	}
+	l.DurationMs = time.Since(start).Milliseconds()
+	if l.EstimatedCost == 0 {
+		inRate, outRate := database.ModelCostRates(l.Model)
+		l.EstimatedCost = float64(l.InputTokens)/1_000_000*inRate + float64(l.OutputTokens)/1_000_000*outRate
+	}
+	db.LogRequest(l)
 }

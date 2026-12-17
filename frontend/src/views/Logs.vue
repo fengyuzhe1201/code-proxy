@@ -103,7 +103,7 @@ watch(tunnel, (active, _, onCleanup) => {
         {{ t(item ? 'tunnelLogs' : 'requestLogs') }}
       </router-link>
     </nav>
-    <section v-if="tunnel" class="dashboard-card overflow-hidden">
+    <section v-if="tunnel" class="dashboard-card overflow-x-auto">
       <p v-if="error" class="p-4 text-red-500" role="alert">{{ error }}</p>
       <p v-else-if="!events.length" class="text-center opacity-60 p-8 text-sm">{{ t('noLogsRecorded') }}</p>
       <div v-for="item in events" :key="item.at" class="grid gap-2 sm:grid-cols-[12rem_10rem_1fr] items-baseline border-b last:border-0 border-gray-500/15 px-4 py-3 text-sm">
@@ -115,7 +115,7 @@ watch(tunnel, (active, _, onCleanup) => {
         </div>
       </div>
     </section>
-    <div v-else class="dashboard-card overflow-hidden">
+    <div v-else class="dashboard-card overflow-x-auto">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-gray-500/15">
@@ -129,6 +129,7 @@ watch(tunnel, (active, _, onCleanup) => {
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('out') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('duration') }}</th>
+            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium whitespace-nowrap opacity-60" :title="t('serverTimingHint')">{{ t('firstText') }}</th>
             <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('key') }}</th>
             <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
@@ -137,11 +138,11 @@ watch(tunnel, (active, _, onCleanup) => {
         </thead>
         <tbody>
           <tr v-if="loading">
-            <td colspan="7" class="px-4 py-8 text-center text-xs"
+            <td colspan="8" class="px-4 py-8 text-center text-xs"
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('loading') }}</td>
           </tr>
           <tr v-else-if="logs.length === 0">
-            <td colspan="7" class="px-4 py-8 text-center text-xs"
+            <td colspan="8" class="px-4 py-8 text-center text-xs"
                 :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('noLogsRecorded') }}</td>
           </tr>
           <tr v-for="log in logs" :key="log.id"
@@ -163,6 +164,13 @@ watch(tunnel, (active, _, onCleanup) => {
             </td>
             <td class="px-4 py-2.5 text-right text-xs font-mono"
                 :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">{{ formatDuration(log.duration_ms) }}</td>
+            <td class="px-4 py-2.5 text-right text-xs whitespace-nowrap tabular-nums" :title="t('serverTimingHint')">
+              <template v-if="log.worker">
+                <span class="text-blue-400">{{ formatDuration(log.first_text_ms) }}</span>
+                <div class="opacity-70">{{ t(log.worker === 'reused' ? 'workerReused' : 'workerNew') }} · {{ log.acquire_ms }}ms</div>
+              </template>
+              <span v-else class="opacity-50">—</span>
+            </td>
             <td class="px-4 py-2.5">
               <span class="text-xs truncate block max-w-[100px]"
                     :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">

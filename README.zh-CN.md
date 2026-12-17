@@ -8,7 +8,7 @@ Code Proxy 将本机的 Claude Code、OpenAI Codex、Gemini CLI 和云端模型�
 
 ## Codex 多轮对话
 
-默认 **Stateless**，每次请求独立，需要客户端传入历史。代理按需启动最多 4 个 app-server 进程，每个进程一次处理一个请求，超出时排队。每次请求都新建临时只读线程。进程空闲 5 分钟、处理满 64 个线程、请求失败或线程清理失败时会被回收。Session 使用独立进程。线程隔离仅针对对话上下文，底层 CLI 账号和工作目录仍然共享。
+默认 **Stateless**，每次请求独立，需要客户端传入历史。代理按需启动最多 4 个 app-server 进程，每个进程一次处理一个请求，超出时排队。每次请求都新建临时只读线程。进程空闲 30 分钟、处理满 64 个线程、请求失败或线程清理失败时会被回收。Session 使用独立进程。线程隔离仅针对对话上下文，底层 CLI 账号和工作目录仍然共享。
 
 如需 **Session**，使用有效的 API Key 和明确的 Codex CLI 模型 ID，在 **API 密钥 → 编辑模式** 中选择 Session，设置空闲超时（1–1440 分钟，默认 30 分钟）。OpenAI 兼容客户端调用 `/v1/chat/completions` 无需额外请求头。如需单次覆盖密钥设置，可使用 `X-Code-Proxy-Mode: stateless` 或以下请求头。
 
@@ -89,6 +89,20 @@ ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNE
 在本机「日志 → 隧道日志」查看最近 200 条事件，保存在 `~/.code-proxy/tunnel-events.json`。连接器异常退出后从 5 秒开始重试，间隔翻倍，最长 5 分钟。已知凭据和账号配置错误以及 Cloudflare 1015 限流会停止重试。连接后及之后每 5 分钟检查本地网关和公网地址，使用一次性凭证，不调用模型，不发送真实密钥，会计入隧道请求量。失败后每 15 秒复查，连续失败 3 次尝试重启，健康检查触发的重启每 15 分钟最多一次。Quick Tunnel 重连后地址可能变化。
 
 在 macOS 解压目录或源码目录中，先停止手动启动的实例，再以当前 macOS 用户执行 `python3 scripts/launchd.py install`。登录时自动启动，异常退出后由 launchd 重启。执行 `python3 scripts/launchd.py status` 查看状态，执行 `python3 scripts/launchd.py remove` 停止并卸载守护任务。使用默认端口和数据目录，从文件读取密钥，不复制终端环境变量，请保留程序路径。
+
+### 可选的调用端加速
+
+在实际发起请求的机器上运行同一个程序。把下方示例替换为同一台 Code Proxy 的可信 HTTPS 隧道地址，可按顺序填写 1 至 4 个。
+
+```sh
+./code-proxy --client https://primary.example/v1 https://backup.example/v1
+```
+
+保持程序运行，将能访问本机回环地址的客户端 Base URL 设为 `http://127.0.0.1:3458/v1`，继续使用 Code Proxy 的 API Key。调用端直连公网 IP，错开尝试多个地址、验证原域名证书并复用连接。Funnel 使用公网 DNS。仅建连失败时切换备用地址，HTTP 报错或流式中断后不会重发。每个配置的地址都可能收到密钥和提示词，请及时移除已失效或转让的域名。
+
+### Codex 延迟
+
+`CODEX_WORKER_IDLE=30m` 设置无状态进程空闲回收时间，范围 1 分钟到 24 小时。设置 `CODEX_PREWARM=true` 可在启动时初始化一个进程并请求一次模型列表，默认关闭。预热不会提交提示词，模型缓存仍由 CLI 管理。请求日志中，服务端首字耗时包含获取进程的时间，不含调用方网络延迟。单列的获取进程耗时含排队和进程启动，不含协议握手。
 
 ## API 示例
 

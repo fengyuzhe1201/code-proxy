@@ -17,12 +17,15 @@ type Event struct {
 
 // Request is the unified input for all providers
 type Request struct {
-	Session *SessionOptions // optional, only for authenticated Codex CLI requests
-	RawBody json.RawMessage // Complete OpenAI request (original JSON from client)
-	Model   string          // Resolved model (e.g. "sonnet", "gpt-4o")
-	Effort  string          // low/medium/high/max
-	Stream  bool
-	Account *Account // Selected credentials (nil for providers without auth)
+	// Codex writes these before streamTurn signals the first text.
+	WorkerReused bool
+	AcquireMS    int64
+	Session      *SessionOptions // optional, only for authenticated Codex CLI requests
+	RawBody      json.RawMessage // Complete OpenAI request (original JSON from client)
+	Model        string          // Resolved model (e.g. "sonnet", "gpt-4o")
+	Effort       string          // low/medium/high/max
+	Stream       bool
+	Account      *Account // Selected credentials (nil for providers without auth)
 }
 
 // Provider is the unified interface for CLI and API providers

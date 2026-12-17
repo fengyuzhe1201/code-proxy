@@ -18,6 +18,16 @@ import (
 
 const probePrefix = "Bearer cp-probe-"
 
+// IsAPIRequest limits both sides of a tunnel to the same exact public routes.
+func IsAPIRequest(r *http.Request) bool {
+	switch r.Method + " " + r.URL.EscapedPath() {
+	case "GET /v1/models", "POST /v1/chat/completions":
+		return true
+	default:
+		return false
+	}
+}
+
 func validPublicURL(base string) bool {
 	host, ok := strings.CutPrefix(base, "https://")
 	return ok && hostnamePattern.MatchString(host)

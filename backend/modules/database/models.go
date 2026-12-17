@@ -61,6 +61,9 @@ type RequestLog struct {
 	InputTokens   int       `json:"input_tokens"`
 	OutputTokens  int       `json:"output_tokens"`
 	EstimatedCost float64   `json:"estimated_cost"`
+	FirstTextMs   int64     `json:"first_text_ms,omitempty"`
+	AcquireMs     int64     `json:"acquire_ms"`
+	Worker        string    `json:"worker,omitempty"`
 	DurationMs    int64     `json:"duration_ms"`
 	CreatedAt     time.Time `json:"created_at"`
 }

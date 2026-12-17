@@ -86,7 +86,7 @@ func TestCodexIncrementalAndCancel(t *testing.T) {
 	t.Setenv("PATH", dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	events, err := NewCodex(dir).stream(ctx, "gpt-6.3-astra", "ping")
+	events, err := NewCodex(dir).stream(ctx, "gpt-6.3-astra", "ping", &Request{})
 	if err != nil {
 		t.Fatal(err)
 	}

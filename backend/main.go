@@ -28,6 +28,12 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--client" {
+		if err := tunnel.RunClient(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cfg := config.Load()
 
 	// API keys from env (comma-separated)
@@ -71,6 +77,9 @@ func main() {
 	// Register additional CLI providers
 	codex := provider.NewCodex(cfg.WorkDir)
 	defer codex.CloseSessions()
+	if err := codex.ConfigureWorkers(os.Getenv("CODEX_WORKER_IDLE")); err != nil {
+		log.Printf("[CODEX] %v, using default", err)
+	}
 	registry.Register("codex-cli", codex)
 	registry.Register("gemini-cli", provider.NewGeminiCLI(cfg.WorkDir))
 
@@ -117,6 +126,13 @@ func main() {
 	defer tunnelMgr.Shutdown()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("CODEX_PREWARM") == "true" && codex.IsAvailable() {
+		go func() {
+			if err := codex.Warmup(ctx); err != nil {
+				log.Printf("[CODEX] Warmup failed: %v", err)
+			}
+		}()
+	}
 	go func() { <-ctx.Done(); listener.Close() }()
 
 	log.Printf("[MAIN] Code Proxy listening on :%s", cfg.Port)

@@ -47,9 +47,13 @@ done
 	c := NewCodex(dir)
 	defer c.CloseSessions()
 	for i, want := range []string{"first", "second", "first"} {
-		events, err := c.Execute(ctx, &Request{Stream: i == 1, Model: "gpt-test", RawBody: []byte(`{"messages":[{"role":"user","content":"ping"}]}`)})
+		req := &Request{Stream: i == 1, Model: "gpt-test", RawBody: []byte(`{"messages":[{"role":"user","content":"ping"}]}`)}
+		events, err := c.Execute(ctx, req)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if req.WorkerReused != (i == 1) {
+			t.Fatal("wrong worker state", i)
 		}
 		if e := <-events; e.Text != want || (<-events).Type != "done" {
 			t.Fatalf("turn %d: %+v", i, e)
@@ -103,5 +107,37 @@ func TestWorkerRejectsOutOfOrderResponse(t *testing.T) {
 	w := codexWorker{enc: json.NewEncoder(&sent), dec: json.NewDecoder(strings.NewReader(handshake[strings.Index(handshake, `{"id":2`):]))}
 	if err := w.turn("test", "private", func(string) error { return nil }); err == nil || strings.Contains(sent.String(), "private") {
 		t.Fatal("unexpected reply accepted")
+	}
+}
+
+func TestWarmWorkerMetadataOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	script := `#!/bin/sh
+read -r init
+echo '{"id":1,"result":{}}'
+read -r initialized
+read -r list
+case "$list" in *model/list*) echo '{"id":5,"result":{"data":[]}}';; *) exit 1;; esac
+while read -r line; do exit 2; done
+`
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCodex(dir)
+	defer c.CloseSessions()
+	if c.ConfigureWorkers("0s") == nil || c.ConfigureWorkers("1h") != nil || c.workers.idleFor != time.Hour {
+		t.Fatal("idle setting")
+	}
+	if err := c.Warmup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.workers.take(t.Context(), func() (*codexWorker, error) { return nil, os.ErrNotExist })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.workers.release(w, false)
+	if w.used == nil || len(w.used) != 0 || w.thread != "" {
+		t.Fatal("expected a warm, thread-free worker")
 	}
 }

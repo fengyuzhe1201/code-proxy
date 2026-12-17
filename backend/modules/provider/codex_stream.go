@@ -156,16 +156,24 @@ func (w *codexWorker) call(id int, method string, params any) (codexMessage, err
 	}
 }
 
+func (w *codexWorker) initialize() error {
+	if w.used != nil {
+		return nil
+	}
+	info := map[string]string{"name": "code_proxy", "version": "1.0.0"}
+	if _, err := w.call(1, "initialize", map[string]any{"clientInfo": info}); err != nil {
+		return err
+	}
+	if err := w.enc.Encode(map[string]any{"method": "initialized", "params": struct{}{}}); err != nil {
+		return err
+	}
+	w.used = make(map[string]struct{})
+	return nil
+}
+
 func (w *codexWorker) startThread(model string) error {
-	if w.used == nil {
-		info := map[string]string{"name": "code_proxy", "version": "1.0.0"}
-		if _, err := w.call(1, "initialize", map[string]any{"clientInfo": info}); err != nil {
-			return err
-		}
-		if err := w.enc.Encode(map[string]any{"method": "initialized", "params": struct{}{}}); err != nil {
-			return err
-		}
-		w.used = make(map[string]struct{})
+	if err := w.initialize(); err != nil {
+		return err
 	}
 	opts := map[string]any{"ephemeral": true, "sandbox": "read-only", "approvalPolicy": "never"}
 	if model != "" {

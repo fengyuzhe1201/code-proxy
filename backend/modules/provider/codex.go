@@ -138,7 +138,7 @@ func (c *Codex) Execute(ctx context.Context, req *Request) (<-chan Event, error)
 	if prompt == "" {
 		return nil, errors.New("Codex requires a prompt")
 	}
-	return c.stream(ctx, model, prompt)
+	return c.stream(ctx, model, prompt, req)
 }
 
 func mapCodexCLIModel(cleanModel string) string {

@@ -9,7 +9,7 @@ import (
 
 const (
 	workerLimit   = 4
-	workerIdle    = 5 * time.Minute
+	workerIdle    = 30 * time.Minute
 	workerThreads = 64
 )
 
@@ -17,17 +17,19 @@ var errCodexClosed = errors.New("Codex shutting down")
 
 // A worker handles exactly one turn at a time. Session workers are never pooled.
 type workerPool struct {
-	slots chan struct{}
-	done  chan struct{}
-	mu    sync.Mutex
-	idle  map[*codexWorker]*time.Timer
+	idleFor time.Duration
+	slots   chan struct{}
+	done    chan struct{}
+	mu      sync.Mutex
+	idle    map[*codexWorker]*time.Timer
 }
 
 func newWorkerPool() *workerPool {
 	return &workerPool{
-		slots: make(chan struct{}, workerLimit),
-		done:  make(chan struct{}),
-		idle:  make(map[*codexWorker]*time.Timer),
+		idleFor: workerIdle,
+		slots:   make(chan struct{}, workerLimit),
+		done:    make(chan struct{}),
+		idle:    make(map[*codexWorker]*time.Timer),
 	}
 }
 
@@ -71,7 +73,7 @@ func (p *workerPool) release(w *codexWorker, keep bool) {
 		w.close()
 		return
 	}
-	p.idle[w] = time.AfterFunc(workerIdle, func() {
+	p.idle[w] = time.AfterFunc(p.idleFor, func() {
 		p.mu.Lock()
 		delete(p.idle, w)
 		p.mu.Unlock()
@@ -114,14 +116,50 @@ func (w *codexWorker) detach(ctx context.Context) bool {
 	return true
 }
 
-func (c *Codex) stream(ctx context.Context, model, prompt string) (<-chan Event, error) {
+func (c *Codex) stream(ctx context.Context, model, prompt string, req *Request) (<-chan Event, error) {
 	return streamTurn(ctx, func(ctx context.Context, emit func(string) error) error {
+		start := time.Now()
 		w, err := c.workers.take(ctx, c.startWorker)
 		if err != nil {
 			return err
 		}
+		req.WorkerReused = w.used != nil
+		req.AcquireMS = time.Since(start).Milliseconds()
 		err = w.run(ctx, model, prompt, emit)
 		c.workers.release(w, err == nil && w.detach(ctx))
 		return err
 	})
+}
+
+// ConfigureWorkers is called once before serving requests.
+func (c *Codex) ConfigureWorkers(value string) error {
+	if value == "" {
+		return nil
+	}
+	idle, err := time.ParseDuration(value)
+	if err != nil || idle < time.Minute || idle > 24*time.Hour {
+		return errors.New("CODEX_WORKER_IDLE must be between 1m and 24h")
+	}
+	c.workers.idleFor = idle
+	return nil
+}
+
+// Warmup asks for metadata only. Never open a thread or submit a model turn.
+func (c *Codex) Warmup(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	w, err := c.workers.take(ctx, c.startWorker)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = w.cmd.Process.Kill() })
+	if err = w.initialize(); err == nil {
+		_, err = w.call(5, "model/list", map[string]any{})
+	}
+	keep := stop() && ctx.Err() == nil && err == nil
+	c.workers.release(w, keep)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }

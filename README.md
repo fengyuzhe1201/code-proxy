@@ -10,7 +10,7 @@ A unified proxy that lets you use **Claude Code**, **OpenAI Codex**, **Gemini** 
 
 ## Codex conversations
 
-**Stateless** is the default. Send the history with each request. The proxy starts up to four local app-server processes on demand. Each handles one request at a time, with a fresh temporary read-only thread per request. Additional requests wait for a free process. A process is discarded on failure, unsuccessful thread cleanup, five idle minutes or after 64 threads. Session processes are separate. Thread isolation does not isolate the underlying CLI account or working directory.
+**Stateless** is the default. Send the history with each request. The proxy starts up to four local app-server processes on demand. Each handles one request at a time, with a fresh temporary read-only thread per request. Additional requests wait for a free process. A process is discarded on failure, unsuccessful thread cleanup, 30 idle minutes or after 64 threads. Session processes are separate. Thread isolation does not isolate the underlying CLI account or working directory.
 
 For **Session** mode use an authenticated Codex CLI model such as `cli-codex/gpt-6.3-astra` and select **Session** under **API Keys → Edit mode**. Set an idle timeout of 1–1440 minutes (default 30). OpenAI-compatible clients can then use `/v1/chat/completions` without extra headers. To override the key for a request, send `X-Code-Proxy-Mode: stateless` or the following header.
 
@@ -201,6 +201,20 @@ All four tunnels can run concurrently. Each enabled connector resumes independen
 Open **Logs → Tunnel Logs** on localhost for the latest 200 events in `~/.code-proxy/tunnel-events.json`. The connector process is monitored continuously. A one-time challenge checks the local gateway and public route after connection and every five minutes. These HTTPS checks count as tunnel requests without using a model or real API key. Failures are rechecked after 15 seconds. Three consecutive failures trigger a restart, limited to one health-triggered restart per 15 minutes. Quick Tunnel URLs can change after reconnection.
 
 From an extracted macOS ZIP or the source checkout, stop any manually started instance before running `python3 scripts/launchd.py install` as the logged-in macOS user. The LaunchAgent starts at login and restarts after abnormal exits. Use `python3 scripts/launchd.py status` or `python3 scripts/launchd.py remove` to inspect or stop and uninstall it. It uses the default port and data directory and reads tokens from files, without copying your shell environment. Keep the binary in place.
+
+### Optional client for slow tunnel connections
+
+On the machine making requests, run the same binary with one to four trusted HTTPS endpoints for **the same proxy**. Replace the examples before use.
+
+```sh
+./code-proxy --client https://primary.example/v1 https://backup.example/v1
+```
+
+Keep the command running. Set your local API client's base URL to `http://127.0.0.1:3458/v1` and use your Code Proxy API key. Only clients able to access this loopback address can use it. The client connects directly, races public IPs with TLS hostname verification, and reuses connections. Funnel uses public DNS. Only a dial failure permits trying the next configured host. HTTP errors and interrupted streams are never replayed. Each listed endpoint can receive your key and prompt. Remove expired or reassigned tunnel URLs.
+
+### Codex latency
+
+`CODEX_WORKER_IDLE=30m` controls stateless worker retention (1m to 24h). Set `CODEX_PREWARM=true` to initialize one worker and request the model list once at startup without submitting a prompt. It is off by default. The CLI controls its own model cache. Request logs show elapsed time until Codex first emits text on the server, including worker acquisition. The separate acquisition figure includes queueing and process launch, excluding the protocol handshake and client network.
 
 ## Quick start with Cursor
 

@@ -250,9 +250,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 func (s *Server) TunnelHandler() http.Handler {
 	next := s.dbAuthMiddleware(s.mux, true)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.EscapedPath() {
-		case "GET /v1/models", "POST /v1/chat/completions":
-		default:
+		if !tunnel.IsAPIRequest(r) {
 			http.NotFound(w, r)
 			return
 		}

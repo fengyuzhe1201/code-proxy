@@ -185,6 +185,7 @@ func (s *codexSession) prepare(raw json.RawMessage, reset bool) string {
 func (c *Codex) sessionTurn(ctx context.Context, req *Request, model string) (<-chan Event, error) {
 	opts := req.Session
 	k := sessionKey{opts.Owner, opts.ID, model}
+	start := time.Now()
 	s, err := c.sessions.acquire(k, opts.Idle)
 	if err != nil {
 		return nil, err
@@ -195,12 +196,14 @@ func (c *Codex) sessionTurn(ctx context.Context, req *Request, model string) (<-
 		if input == "" {
 			return errors.New("empty session input")
 		}
+		req.WorkerReused = s.worker != nil
 		if s.worker == nil {
 			s.worker, err = c.startWorker()
 			if err != nil {
 				return err
 			}
 		}
+		req.AcquireMS = time.Since(start).Milliseconds()
 		var reply strings.Builder
 		err = s.worker.run(ctx, model, input, func(part string) error {
 			reply.WriteString(part)

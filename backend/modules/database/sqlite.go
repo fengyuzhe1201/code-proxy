@@ -81,6 +81,9 @@ func (db *DB) migrate() error {
 
 	// Incremental migrations (ALTER TABLE - safe to re-run)
 	alterMigrations := []string{
+		`ALTER TABLE request_logs ADD COLUMN first_text_ms INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE request_logs ADD COLUMN acquire_ms INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE request_logs ADD COLUMN worker TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE api_keys ADD COLUMN mode TEXT NOT NULL DEFAULT 'stateless'`,
 		`ALTER TABLE api_keys ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 30`,
 		`ALTER TABLE api_keys ADD COLUMN key_raw TEXT DEFAULT ''`,
@@ -405,10 +408,10 @@ func (db *DB) ValidateDashboardSession(token string) bool {
 
 // --- Request Logs ---
 
-func (db *DB) LogRequest(apiKeyID, providerType, model, effort, accountID string, inputTokens, outputTokens int, estimatedCost float64, durationMs int64) {
+func (db *DB) LogRequest(l RequestLog) {
 	db.conn.Exec(
-		`INSERT INTO request_logs (api_key_id, provider, model, effort, account_id, input_tokens, output_tokens, estimated_cost, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		apiKeyID, providerType, model, effort, accountID, inputTokens, outputTokens, estimatedCost, durationMs,
+		`INSERT INTO request_logs (api_key_id, provider, model, effort, account_id, input_tokens, output_tokens, estimated_cost, duration_ms, first_text_ms, acquire_ms, worker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.ApiKeyID, l.Provider, l.Model, l.Effort, l.AccountID, l.InputTokens, l.OutputTokens, l.EstimatedCost, l.DurationMs, l.FirstTextMs, l.AcquireMs, l.Worker,
 	)
 }
 
@@ -419,7 +422,7 @@ func (db *DB) ListLogs(limit, offset int) ([]RequestLog, int, error) {
 	rows, err := db.conn.Query(`
 		SELECT l.id, l.api_key_id, COALESCE(k.name, 'unknown'), l.provider, l.model, l.effort,
 			   COALESCE(l.account_id, ''), l.input_tokens, l.output_tokens,
-			   COALESCE(l.estimated_cost, 0), l.duration_ms, l.created_at
+			   COALESCE(l.estimated_cost, 0), l.duration_ms, l.first_text_ms, l.acquire_ms, l.worker, l.created_at
 		FROM request_logs l
 		LEFT JOIN api_keys k ON l.api_key_id = k.id
 		ORDER BY l.created_at DESC
@@ -434,7 +437,7 @@ func (db *DB) ListLogs(limit, offset int) ([]RequestLog, int, error) {
 	for rows.Next() {
 		var l RequestLog
 		if err := rows.Scan(&l.ID, &l.ApiKeyID, &l.ApiKeyName, &l.Provider, &l.Model, &l.Effort,
-			&l.AccountID, &l.InputTokens, &l.OutputTokens, &l.EstimatedCost, &l.DurationMs, &l.CreatedAt); err != nil {
+			&l.AccountID, &l.InputTokens, &l.OutputTokens, &l.EstimatedCost, &l.DurationMs, &l.FirstTextMs, &l.AcquireMs, &l.Worker, &l.CreatedAt); err != nil {
 			return nil, 0, err
 		}
 		logs = append(logs, l)
