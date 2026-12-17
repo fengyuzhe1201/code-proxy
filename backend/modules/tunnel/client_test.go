@@ -86,3 +86,87 @@ func TestClientFailover(t *testing.T) {
 		})
 	}
 }
+
+func TestClientRetryBoundToInstance(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		c, _ := newClientRoutes([]string{"https://one.example", "https://two.example"})
+		defer c.transport.CloseIdleConnections()
+		peer := strings.Repeat("a", 26)
+		c.routes[0].instance.Store(peer)
+		if same {
+			c.routes[1].instance.Store(peer)
+		} else {
+			c.routes[1].instance.Store(strings.Repeat("b", 26))
+		}
+		ids := make(chan string, 2)
+		c.transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			a, b := net.Pipe()
+			go func() {
+				defer b.Close()
+				req, err := http.ReadRequest(bufio.NewReader(b))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				body, _ := io.ReadAll(req.Body)
+				if req.URL.Path != ReplayPath || string(body) != "payload" || req.Header.Get(InstanceHeader) != peer {
+					t.Error("retry changed")
+				}
+				ids <- req.Header.Get("X-Request-ID")
+				if addr == "two.example:443" {
+					io.WriteString(b, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok")
+				}
+			}()
+			return a, nil
+		}
+		r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("payload"))
+		r.Host = clientAddr
+		r.Header.Set("Authorization", "Bearer test")
+		w := httptest.NewRecorder()
+		c.ServeHTTP(w, r)
+		if same {
+			if w.Code != 200 || len(ids) != 2 || <-ids != <-ids {
+				t.Fatal("missing replay", w.Code)
+			}
+		} else if w.Code != 502 || len(ids) != 1 {
+			t.Fatal("cross-instance replay")
+		}
+	}
+}
+
+func TestClientDialFailureCanUseLegacyBackup(t *testing.T) {
+	c, err := newClientRoutes([]string{"https://primary.example", "https://legacy.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.transport.CloseIdleConnections()
+	c.routes[0].instance.Store(strings.Repeat("a", 26))
+	c.transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == "primary.example:443" {
+			return nil, dialFailure{errors.New("offline")}
+		}
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			req, err := http.ReadRequest(bufio.NewReader(b))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			body, err := io.ReadAll(req.Body)
+			if err != nil || string(body) != "payload" || req.URL.Path != "/v1/chat/completions" || req.Header.Get(InstanceHeader) != "" {
+				t.Error("invalid fallback request")
+			}
+			io.WriteString(b, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok")
+		}()
+		return a, nil
+	}
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("payload"))
+	req.Host = clientAddr
+	req.Header.Set("Authorization", "Bearer test")
+	w := httptest.NewRecorder()
+	c.ServeHTTP(w, req)
+	if w.Code != 200 || w.Body.String() != "ok" {
+		t.Fatal(w.Code)
+	}
+}

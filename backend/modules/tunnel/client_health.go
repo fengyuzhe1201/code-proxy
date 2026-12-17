@@ -12,19 +12,20 @@ import (
 )
 
 const (
-	routeInterval = time.Minute
+	routeInterval = 15 * time.Second
 	routeRetry    = 5 * time.Second
 	routeTimeout  = 12 * time.Second
 )
 
 type clientRoute struct {
-	host   string
-	active atomic.Pointer[routeWindow]
-	wake   chan struct{}
-	check  chan struct{}
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	info   routeInfo
+	host     string
+	instance atomic.Value // string advertised by a verified public probe
+	active   atomic.Pointer[routeWindow]
+	wake     chan struct{}
+	check    chan struct{}
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	info     routeInfo
 }
 
 // Each recovery creates a new window. Late failures from a previous
@@ -121,7 +122,7 @@ func (r *clientRoute) monitor(ctx context.Context, probe func(context.Context, s
 			delay = interval
 		case !ok:
 			r.info.Recovering = false
-			delay = min(delay*2, interval)
+			delay = min(delay*2, time.Minute)
 		case !r.info.Recovering:
 			r.info.Recovering = true
 			delay = retry
@@ -159,7 +160,16 @@ func (c *clientRoutes) probeRoute(parent context.Context, host string) bool {
 	}
 	var body struct{ Error struct{ Message string } }
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return err == nil && json.Unmarshal(data, &body) == nil && body.Error.Message == "Missing API key"
+	if err != nil || json.Unmarshal(data, &body) != nil || body.Error.Message != "Missing API key" {
+		return false
+	}
+	for _, route := range c.ordered() {
+		if route.host == host {
+			route.instance.Store(resp.Header.Get(InstanceHeader))
+			break
+		}
+	}
+	return true
 }
 
 // A broken response affects future requests only. Do not turn client

@@ -1,7 +1,9 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,13 @@ import (
 	"time"
 )
 
+// A separate path fails closed on legacy gateways instead of executing a
+// normal completion if a connector is repointed during failover.
+const (
+	ReplayPath     = "/v1/chat/completions/retryable"
+	InstanceHeader = "X-Code-Proxy-Instance"
+	ReplayLimit    = 8 << 20
+)
 const clientAddr = "127.0.0.1:3458"
 
 func clientServer(c *clientRoutes) *http.Server {
@@ -125,26 +134,57 @@ func clientDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return conn, nil
 }
 
-// Only try another configured origin when the previous dial failed before
-// sending HTTP. Never replay a model request on an HTTP or stream failure.
+// Once delivery is uncertain, only the same live replay cache may receive
+// another attempt. Never retry after returning response headers to the caller.
 func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		defer r.Body.Close()
 	}
-	for _, route := range c.ordered() {
+	routes := c.ordered()
+	var body []byte
+	var id, bound string
+	var deadline time.Time
+	canBuffer := len(routes) > 1 && r.Method == http.MethodPost && r.Body != nil && r.ContentLength <= ReplayLimit
+	source := io.Reader(r.Body)
+	for _, route := range routes {
 		window := route.active.Load()
 		if window == nil {
 			continue
 		}
-		// Refuse to switch once the transport has acquired a connection, even
-		// if a later internal redial returns a dialFailure.
+		peer, _ := route.instance.Load().(string)
+		if bound != "" && (peer != bound || time.Now().After(deadline)) {
+			continue
+		}
+		if canBuffer && len(peer) == 26 {
+			canBuffer = false
+			data, err := io.ReadAll(io.LimitReader(source, ReplayLimit+1))
+			if err != nil {
+				return nil, err
+			}
+			if len(data) > ReplayLimit {
+				// Preserve the unread tail of an oversized chunked upload.
+				source = io.MultiReader(bytes.NewReader(data), source)
+			} else {
+				body = data
+				source = bytes.NewReader(body)
+				id = rand.Text()
+				deadline = time.Now().Add(90 * time.Second)
+			}
+		}
+		retryable := id != "" && len(peer) == 26
 		var connected atomic.Bool
 		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
 		req := r.Clone(httptrace.WithClientTrace(r.Context(), trace))
 		req.URL.Host, req.Host = route.host, route.host
 		req.GetBody = nil
-		if r.Body != nil && r.Body != http.NoBody {
-			req.Body = io.NopCloser(r.Body)
+		if retryable {
+			req.URL.Path, req.URL.RawPath = ReplayPath, ""
+			req.Header.Set(InstanceHeader, peer)
+			req.Header.Set("X-Request-ID", id)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.ContentLength = int64(len(body))
+		} else if r.Body != nil && r.Body != http.NoBody {
+			req.Body = io.NopCloser(source)
 		}
 		resp, err := c.transport.RoundTrip(req)
 		if r.Context().Err() != nil {
@@ -158,6 +198,11 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 				return nil, errors.New("tunnel redirect refused")
 			case gatewayFailure(resp) || (req.Method == http.MethodGet && resp.StatusCode == http.StatusNotFound):
 				window.trip("gateway unavailable")
+				if retryable && resp.Header.Get("X-Request-ID") != id {
+					bound = peer
+					resp.Body.Close()
+					continue
+				}
 			case resp.StatusCode/100 == 2:
 				if c.last.Swap(route) != route {
 					log.Printf("[CLIENT] serving requests via %s", route.host)
@@ -169,7 +214,10 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 		window.trip("transport failure")
 		var failed dialFailure
 		if connected.Load() || !errors.As(err, &failed) {
-			return nil, err
+			if !retryable {
+				return nil, err
+			}
+			bound = peer
 		}
 	}
 	return nil, errors.New("all client routes unavailable")

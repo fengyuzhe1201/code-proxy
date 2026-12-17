@@ -47,6 +47,7 @@ func (c *clientRoutes) startMonitor(parent context.Context, r *clientRoute) {
 	ctx, cancel := context.WithCancel(parent)
 	r.cancel = cancel
 	go r.monitor(ctx, c.probeRoute, routeInterval, routeRetry)
+	r.probeNow()
 }
 
 // Keep existing circuits, connections and in-flight streams across priority edits.
@@ -62,7 +63,6 @@ func (c *clientRoutes) update(ctx context.Context, endpoints []endpoint) {
 		if r == nil {
 			r = newClientRoute(host)
 			c.startMonitor(ctx, r)
-			r.probeNow()
 		}
 		next = append(next, r)
 		delete(old, host)
@@ -191,7 +191,6 @@ func (m *clientManager) start() error {
 	s := clientServer(c)
 	m.server = s
 	c.monitorRoutes(m.ctx)
-	c.checkAll()
 	go func() {
 		if err := s.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			m.mu.Lock()

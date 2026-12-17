@@ -248,9 +248,19 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 // TunnelHandler keeps the dashboard private and requires a valid key even
 // when the local API permits anonymous access.
 func (s *Server) TunnelHandler() http.Handler {
-	next := s.dbAuthMiddleware(s.mux, true)
+	cache := newReplayCache()
+	next := s.dbAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tunnel.ReplayPath {
+			cache.serve(w, r, s.mux)
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+	}), true)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !tunnel.IsAPIRequest(r) {
+		if r.Method == "GET" && r.URL.EscapedPath() == "/v1/models" {
+			w.Header().Set(tunnel.InstanceHeader, cache.instance)
+		}
+		if !(r.Method == "POST" && r.URL.EscapedPath() == tunnel.ReplayPath) && !tunnel.IsAPIRequest(r) {
 			http.NotFound(w, r)
 			return
 		}
