@@ -78,7 +78,7 @@ Codex CLI 使用临时只读会话，优先从 `$CODEX_HOME/models_cache.json` �
 | Cloudflare Named | 创建专用隧道，配置自有主机名，路由到 `http://127.0.0.1:3457`，填写主机名和 Token。 |
 | Tailscale Funnel | 本机登录 [Tailscale](https://tailscale.com/docs/features/tailscale-funnel)，启用 MagicDNS、HTTPS 和 Funnel，确保没有其他 Serve 或 Funnel 路由占用 443。 |
 
-隧道仅转发经过认证的 `GET /v1/models` 与 `POST /v1/chat/completions`。连接后自动验证各自的公网路由。隧道页的连接测试使用本机 `~/.config/api-keys/code-proxy.key`，通过隧道发送一次性令牌。密钥目录权限应为 700，文件权限应为 600。
+隧道仅转发经过认证的 `GET /v1/models`、`POST /v1/chat/completions` 及 Client 的重试和续传请求。连接后自动验证各自的公网路由。隧道页的连接测试使用本机 `~/.config/api-keys/code-proxy.key`，通过隧道发送一次性令牌。密钥目录权限应为 700，文件权限应为 600。
 
 ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNEL_TOKEN`，其次读取上述目录中的 `ngrok.key` 和 `cloudflare-tunnel.key`。Tailscale 使用本机登录状态。
 
@@ -106,7 +106,7 @@ ngrok 和 Cloudflare Named 优先使用环境变量 `NGROK_AUTHTOKEN` 和 `TUNNE
 ./code-proxy --client https://primary.example/v1 https://backup.example/v1
 ```
 
-保持程序运行，将能访问本机回环地址的客户端 Base URL 设为 `http://127.0.0.1:3458/v1`，继续使用 Code Proxy 的 API Key。调用端直连公网 IP，错开尝试多个地址、验证原域名证书并复用连接。Funnel 使用公网 DNS。建连失败时，客户端可在发送 HTTP 前切换线路。如果探测确认多条线路指向支持去重的同一服务进程，客户端还可在收到正常响应头之前遇到传输或网关故障时，用同一个 Request ID 在 90 秒内重试不超过 8 MiB 的对话请求。服务端鉴权后按密钥和 ID 共享生成结果与 SSE，完成后在内存保留两分钟（最多 256 条，单条响应 2 MiB，合计 32 MiB）。缓存超限时拒绝重放，服务重启后拒绝旧实例的请求。已经向调用方输出的流不会重新开始。调用方自行重新提交会生成新 ID。每个配置的地址都可能收到密钥和提示词，请及时移除已失效或转让的域名。
+保持程序运行，将能访问本机回环地址的客户端 Base URL 设为 `http://127.0.0.1:3458/v1`，继续使用 Code Proxy 的 API Key。调用端直连公网 IP，错开尝试多个地址、验证原域名证书并复用连接。Funnel 使用公网 DNS。建连失败时，客户端可在发送 HTTP 前切换线路。如果探测确认多条线路指向支持去重的同一服务进程，客户端还可在收到正常响应头之前遇到传输或网关故障时，用同一个 Request ID 在 90 秒内重试不超过 8 MiB 的对话请求。服务端鉴权后按密钥和 ID 共享生成结果与 SSE，完成后在内存保留两分钟（最多 256 条，单条响应 2 MiB，合计 32 MiB）。缓存超限时拒绝重放，服务重启后拒绝旧实例的请求。Client 和服务端均为 v1.10.0 或以上版本时，SSE 中断后可通过同一进程的另一条健康线路续传。Client 保持下游连接，使用原请求 ID、字节偏移和已转发内容的 SHA-256 申请剩余数据。续传接口不能启动模型。记录不可用或没有兼容线路接受断点时，流会中断，不会伪造完成标记。调用方自行重新提交会生成新 ID。每个配置的地址都可能收到密钥和提示词，请及时移除已失效或转让的域名。
 
 每条线路独立熔断，按配置顺序使用第一条可用线路。客户端每 15 秒向各地址发送一次不带密钥的 `GET /v1/models`，检查是否收到 Code Proxy 的缺少密钥响应（HTTP 401）。探测会产生隧道流量，不调用模型。线路熔断后，首次复查等待 5 秒，失败后等待时间逐次翻倍，最长 60 秒。连续两次探测通过后恢复原优先级，已开始的请求继续走原线路。所有线路都熔断时快速返回 502。切换和恢复情况会记录在客户端终端，重启后重新判断。
 

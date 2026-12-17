@@ -172,8 +172,7 @@ func (c *clientRoutes) probeRoute(parent context.Context, host string) bool {
 	return true
 }
 
-// A broken response affects future requests only. Do not turn client
-// cancellations into an outage or attempt to resume a partial SSE stream.
+// Responses without a verified resume capability can only affect future requests.
 type routeBody struct {
 	io.ReadCloser
 	window *routeWindow

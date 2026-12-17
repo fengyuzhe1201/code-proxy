@@ -249,18 +249,20 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 // when the local API permits anonymous access.
 func (s *Server) TunnelHandler() http.Handler {
 	cache := newReplayCache()
-	next := s.dbAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == tunnel.ReplayPath {
-			cache.serve(w, r, s.mux)
-			return
-		}
-		s.mux.ServeHTTP(w, r)
+	next := s.dbAuthMiddleware(s.mux, true)
+	replay := s.dbAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cache.serve(w, r, s.mux)
 	}), true)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" && r.URL.EscapedPath() == "/v1/models" {
+		path := r.URL.EscapedPath()
+		if r.Method == http.MethodPost && (path == tunnel.ReplayPath || path == tunnel.ResumePath) {
+			replay.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && path == "/v1/models" {
 			w.Header().Set(tunnel.InstanceHeader, cache.instance)
 		}
-		if !(r.Method == "POST" && r.URL.EscapedPath() == tunnel.ReplayPath) && !tunnel.IsAPIRequest(r) {
+		if !tunnel.IsAPIRequest(r) {
 			http.NotFound(w, r)
 			return
 		}

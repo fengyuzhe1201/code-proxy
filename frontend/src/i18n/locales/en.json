@@ -67,7 +67,7 @@
   "clEmpty": "Add an HTTPS endpoint or import a client configuration to begin.",
   "clLatency": "Last check",
   "clNext": "Next check in {count}s",
-  "clRules": "Checks run every 15 seconds without an API key. Failed routes retry after 5–60 seconds. Two successful checks restore priority. Compatible routes to the same server share a request ID for safe retries before streaming starts.",
+  "clRules": "Checks run every 15 seconds without an API key. Failed routes retry after 5–60 seconds. Two successful checks restore priority. Compatible routes to the same server can retry requests and resume interrupted SSE streams without starting another generation.",
   "clRecovery": "Recovering · 1/2",
   "clOpen": "Circuit open",
   "clStandby": "Standby",

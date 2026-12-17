@@ -12,6 +12,7 @@ import (
 	"code-proxy/modules/account"
 	"code-proxy/modules/database"
 	"code-proxy/modules/provider"
+	"code-proxy/modules/tunnel"
 )
 
 const maxRetries = 3
@@ -239,6 +240,22 @@ func streamResponse(w http.ResponseWriter, events <-chan provider.Event, model s
 	var totalText int
 	var cost float64
 
+	finish := func(emptyText string) (int, float64) {
+		if !sentRole {
+			sendSSE(w, flusher, ChatResponse{
+				ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
+				Choices: []Choice{{Index: 0, Delta: &Delta{Role: "assistant", Content: emptyText}}},
+			})
+		}
+		sendSSE(w, flusher, ChatResponse{
+			ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
+			Choices: []Choice{{Index: 0, Delta: &Delta{}, FinishReason: "stop"}},
+		})
+		io.WriteString(w, tunnel.SSEDone)
+		flusher.Flush()
+		return totalText / 4, cost
+	}
+
 	for event := range events {
 		switch event.Type {
 		case "text":
@@ -269,44 +286,19 @@ func streamResponse(w http.ResponseWriter, events <-chan provider.Event, model s
 			if event.Cost > 0 {
 				cost = event.Cost
 			}
-			if !sentRole {
-				sendSSE(w, flusher, ChatResponse{
-					ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
-					Choices: []Choice{{Index: 0, Delta: &Delta{Role: "assistant"}}},
-				})
-			}
-			sendSSE(w, flusher, ChatResponse{
-				ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
-				Choices: []Choice{{Index: 0, Delta: &Delta{}, FinishReason: "stop"}},
-			})
-			fmt.Fprintf(w, "data: [DONE]\n\n")
-			flusher.Flush()
-			return totalText / 4, cost
+			return finish("")
 
 		case "error":
 			log.Printf("[CHAT] Stream error: %s", event.Text)
 			// Once text has been sent the HTTP status cannot be changed. Never
 			// signal a successful finish for a truncated stream.
-			fmt.Fprint(w, "data: {\"error\":{\"message\":\"Provider stream interrupted\",\"type\":\"server_error\"}}\n\n")
+			io.WriteString(w, tunnel.SSEProviderError)
 			flusher.Flush()
 			return totalText / 4, cost
 		}
 	}
 
-	// Stream ended without done event
-	if !sentRole {
-		sendSSE(w, flusher, ChatResponse{
-			ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
-			Choices: []Choice{{Index: 0, Delta: &Delta{Role: "assistant", Content: "(no response)"}}},
-		})
-	}
-	sendSSE(w, flusher, ChatResponse{
-		ID: chatID, Object: "chat.completion.chunk", Created: created, Model: originalModel,
-		Choices: []Choice{{Index: 0, Delta: &Delta{}, FinishReason: "stop"}},
-	})
-	fmt.Fprintf(w, "data: [DONE]\n\n")
-	flusher.Flush()
-	return totalText / 4, cost
+	return finish("(no response)")
 }
 
 // nonStreamResponse collects all events and returns a complete response

@@ -135,7 +135,7 @@ func clientDial(ctx context.Context, network, addr string) (net.Conn, error) {
 }
 
 // Once delivery is uncertain, only the same live replay cache may receive
-// another attempt. Never retry after returning response headers to the caller.
+// another attempt. After headers, SSE recovery uses only the read-only cursor.
 func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		defer r.Body.Close()
@@ -180,6 +180,7 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 		if retryable {
 			req.URL.Path, req.URL.RawPath = ReplayPath, ""
 			req.Header.Set(InstanceHeader, peer)
+			req.Header.Set("Accept-Encoding", "identity")
 			req.Header.Set("X-Request-ID", id)
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			req.ContentLength = int64(len(body))
@@ -207,7 +208,7 @@ func (c *clientRoutes) RoundTrip(r *http.Request) (*http.Response, error) {
 				if c.last.Swap(route) != route {
 					log.Printf("[CLIENT] serving requests via %s", route.host)
 				}
-				resp.Body = &routeBody{ReadCloser: resp.Body, window: window, ctx: r.Context()}
+				resp.Body = c.streamBody(r, resp, window, peer, id)
 			}
 			return resp, nil
 		}

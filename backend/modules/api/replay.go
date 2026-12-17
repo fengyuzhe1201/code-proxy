@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,9 +102,7 @@ func (w *liveWriter) Flush() {
 	}
 }
 
-func (e *recording) follow(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Code-Proxy-Replayed", "true")
-	offset := 0
+func (e *recording) follow(w http.ResponseWriter, r *http.Request, offset int, started bool) {
 	for {
 		e.cache.mu.Lock()
 		if !e.done && !e.lost && e.changed == nil {
@@ -111,14 +111,15 @@ func (e *recording) follow(w http.ResponseWriter, r *http.Request) {
 		lost, done, ch, code, ct, data := e.lost, e.done, e.changed, e.code, e.contentType, e.data
 		e.cache.mu.Unlock()
 		if lost {
-			if offset > 0 {
+			if started {
 				panic(http.ErrAbortHandler)
 			}
 			writeError(w, "Response unavailable; request already accepted", 409)
 			return
 		}
 		if len(data) > offset || done {
-			if offset == 0 {
+			if !started {
+				started = true
 				w.Header().Set("Content-Type", ct)
 				w.WriteHeader(code)
 			}
@@ -149,18 +150,23 @@ func (c *replayCache) serve(w http.ResponseWriter, r *http.Request, next http.Ha
 		writeError(w, "Invalid request ID or server instance changed", 409)
 		return
 	}
+	key := replayKey{sha256.Sum256([]byte(extractBearerToken(r))), id}
+	w.Header().Set("X-Request-ID", id)
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == tunnel.ResumePath {
+		c.resume(w, r, key)
+		return
+	}
+	w.Header().Set(tunnel.ResumeHeader, "bytes")
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, tunnel.ReplayLimit))
 	if err != nil {
 		writeError(w, "Cannot read retryable request", 400)
 		return
 	}
-	key := replayKey{sha256.Sum256([]byte(extractBearerToken(r))), id}
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%q %q %q ", r.Header.Values("X-Code-Proxy-Mode"), r.Header.Values("X-Session-ID"), r.Header.Values("X-Session-Reset"))
 	hash.Write(body)
 	fp := [32]byte(hash.Sum(nil))
-	w.Header().Set("X-Request-ID", id)
-	w.Header().Set("Cache-Control", "no-store")
 	c.mu.Lock()
 	if e := c.entries[key]; e != nil {
 		c.mu.Unlock()
@@ -168,7 +174,8 @@ func (c *replayCache) serve(w http.ResponseWriter, r *http.Request, next http.Ha
 			writeError(w, "Request ID conflict", 409)
 			return
 		}
-		e.follow(w, r)
+		w.Header().Set("X-Code-Proxy-Replayed", "true")
+		e.follow(w, r, 0, false)
 		return
 	}
 	if len(c.entries) >= 256 {
@@ -201,4 +208,38 @@ func (c *replayCache) serve(w http.ResponseWriter, r *http.Request, next http.Ha
 	req.URL.RawPath = ""
 	next.ServeHTTP(&liveWriter{ResponseWriter: w, rec: e}, req)
 	completed = true
+}
+
+// A resume is a lookup only. A stale cursor, lost cache, or new process must
+// never fall through to the completion handler.
+func (c *replayCache) resume(w http.ResponseWriter, r *http.Request, key replayKey) {
+	cursor := r.Header.Get(tunnel.ResumeHeader)
+	raw, digest, ok := strings.Cut(cursor, ":")
+	offset, err := strconv.Atoi(raw)
+	if !ok || err != nil || offset < 0 || len(digest) != 64 {
+		writeError(w, "Invalid stream cursor", 400)
+		return
+	}
+	c.mu.Lock()
+	e := c.entries[key]
+	if e == nil || e.lost || offset > len(e.data) || e.code != 200 || e.contentType != "text/event-stream" {
+		c.mu.Unlock()
+		writeError(w, "Stream unavailable", 409)
+		return
+	}
+	// The recorded prefix is immutable even as new bytes are appended.
+	prefix := e.data[:offset]
+	c.mu.Unlock()
+	if fmt.Sprintf("%x", sha256.Sum256(prefix)) != digest {
+		writeError(w, "Stream prefix mismatch", 409)
+		return
+	}
+	w.Header().Set(tunnel.InstanceHeader, c.instance)
+	w.Header().Set(tunnel.ResumeHeader, cursor)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(200)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	e.follow(w, r, offset, true)
 }

@@ -19,3 +19,19 @@ func TestStreamInterrupt(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+
+func TestStreamFinishOnce(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		events := make(chan provider.Event, 1)
+		if explicit {
+			events <- provider.Event{Type: "done"}
+		}
+		close(events)
+		streamResponse(w, events, "test", "test")
+		body := w.Body.String()
+		if strings.Count(body, "[DONE]") != 1 || strings.Count(body, "finish_reason\":\"stop\"") != 1 || strings.Contains(body, "(no response)") == explicit {
+			t.Fatal(body)
+		}
+	}
+}
