@@ -1,29 +1,18 @@
 <script setup>
-import { ref, onUnmounted } from 'vue'
+import { copyText } from '../feedback.js'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const props = defineProps({
+defineProps({
   text: { type: String, required: true },
   label: String
 })
-const feedback = ref('')
-let timer
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(props.text)
-    feedback.value = t('copied')
-  } catch { feedback.value = t('copyManually') }
-  clearTimeout(timer)
-  timer = setTimeout(() => feedback.value = '', 1800)
-}
-onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
   <div class="snippet flex items-center gap-3">
     <code class="flex-1 min-w-0 whitespace-pre-wrap break-all select-all">{{ text }}</code>
-    <button type="button" @click="copy" aria-live="polite">{{ feedback || label || t('copy') }}</button>
+    <button type="button" @click="copyText(text)">{{ label || t('copy') }}</button>
   </div>
 </template>
 

@@ -27,9 +27,11 @@ const activeId = computed(() => items.value[index.value] ? id + '-' + index.valu
 
 function position() {
   const box = trigger.value.getBoundingClientRect()
-  const below = window.innerHeight - box.bottom
-  above.value = below < Math.min(310, props.options.length * 42 + 80) && box.top > below
-  height.value = Math.max(100, Math.min(310, (above.value ? box.top : below) - 18))
+  const dialog = trigger.value.closest('dialog')?.getBoundingClientRect()
+  const below = (dialog?.bottom ?? window.innerHeight) - box.bottom
+  const availableAbove = box.top - (dialog?.top ?? 0)
+  above.value = below < Math.min(310, props.options.length * 42 + 80) && availableAbove > below
+  height.value = Math.max(100, Math.min(310, (above.value ? availableAbove : below) - 18))
 }
 function outside(event) {
   if (!root.value.contains(event.target)) close()

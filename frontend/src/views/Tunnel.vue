@@ -1,10 +1,13 @@
 <script setup>
+import { usePolling } from '../usePolling.js'
+import StatusPill from '../components/StatusPill.vue'
+import { ask } from '../feedback.js'
 import { serverMessage } from '../i18n/messages.js'
 import { useRoute } from 'vue-router'
 import CopySnippet from '../components/CopySnippet.vue'
 import TunnelDiagnostics from '../components/TunnelDiagnostics.vue'
 import TunnelGuide from '../components/TunnelGuide.vue'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed } from 'vue'
 import { api } from '../api.js'
 import PageHeader from '../components/PageHeader.vue'
 import { tunnelRoutes, downloadRoutes } from '../clientConfig.js'
@@ -14,7 +17,6 @@ import { useI18n } from 'vue-i18n'
 const { t, locale } = useI18n()
 
 const route = useRoute()
-defineProps({ theme: String })
 const labels = { online: 'connected', connecting: 'connecting', stopped: 'stopped', error: 'failed', rate_limited: 'rateLimited', retrying: 'reconnecting' }
 const fleet = ref(null)
 const exportable = computed(() => tunnelRoutes(fleet.value?.instances || {}, modes))
@@ -34,7 +36,7 @@ const guideURL = computed(() => current.value?.state === 'online' ? current.valu
 const named = computed(() => mode.value === 'cloudflare-named')
 const needsToken = computed(() => !!selected.value.link && !source.value)
 const installed = computed(() => fleet.value?.installed[mode.value])
-let timer, seq = 0
+let seq = 0
 function choose(item) {
   selected.value = modes.find(m => m.id === item.id)
   token.value = ''
@@ -68,40 +70,53 @@ async function run(action) {
   finally { busy.value = false; await refresh() }
 }
 function start() { run(() => api.enableTunnel(mode.value, host.value.trim())) }
-function remove() {
-  if (window.confirm(t('deleteTheSavedTokenForName', { name: selected.value.name }))) run(() => api.deleteTunnelToken(mode.value))
+async function remove() {
+  if (await ask(t('deleteTheSavedTokenForName', { name: selected.value.name }))) run(() => api.deleteTunnelToken(mode.value))
 }
-onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })
-onUnmounted(() => clearInterval(timer))
+usePolling(refresh, 3000)
+function badge(status) {
+  if (status.state === 'online') {
+    if (status.failures || (status.checked_at && !status.local_ok)) return ['warning', 'healthDegraded']
+    if (status.unverified) return ['info', 'unchecked']
+    if (!status.checked_at) return ['info', 'healthPending']
+    return status.public_ok ? ['active', 'verifiedPublic'] : ['warning', 'healthDegraded']
+  }
+  const tone = status.state === 'stopped' ? '' : status.state === 'connecting' ? 'info' : 'warning'
+  return [tone, labels[status.state] || 'failed']
+}
+const verified = computed(() => cards.value.filter(c => badge(c.status)[0] === 'active').length)
 </script>
 
 <template>
-  <div class="tunnels space-y-6" :class="{ light: theme === 'light' }">
+  <div class="tunnels space-y-6">
     <PageHeader :title="t('tunnels')" :description="t('connectRemoteClientsToYourLocal')">
       <button class="btn" v-if="exportable.length" @click="downloadRoutes(exportable)">{{ t('clExport') }}</button>
     </PageHeader>
     <p v-if="offline" role="alert" class="warn">{{ t('cannotReachCodeProxyCheckingAgain') }}</p>
     <p v-else-if="!current" class="muted">{{ t('loadingTunnelSettings') }}</p>
     <template v-if="current && !offline">
-      <section class="panel space-y-4">
+      <section class="dashboard-card p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="font-semibold text-base">{{ t('tunnelProvider') }}</h3>
-          <router-link to="/logs?tab=tunnel" class="text-blue-500 text-sm">{{ t('tunnelLogs') }} ↗</router-link>
+          <span class="muted mr-auto">{{ t('routeHealth', { count: verified + ' / ' + cards.length }) }}</span>
+          <div class="flex gap-3"><router-link to="/client" class="text-[var(--accent)]">{{ t('client') }} ↗</router-link>
+          <router-link to="/logs?tab=tunnel" class="text-[var(--accent)]">{{ t('tunnelLogs') }} ↗</router-link></div>
         </div>
         <p class="muted">{{ t('parallelTunnels') }}</p>
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           <button v-for="item in cards" :key="item.id" class="choice" :aria-pressed="mode === item.id" :disabled="busy" @click="choose(item)">
             <span class="flex gap-2 items-center font-semibold">{{ item.name }}</span>
             <span class="muted block mt-1 mb-2">{{ t(item.note) }}</span>
-            <span class="badge" :class="item.status.failures ? 'error' : item.status.state">{{ item.status.failures ? t('healthDegraded') : t(labels[item.status.state]) }}</span>
+            <StatusPill :tone="badge(item.status)[0]">{{ t(badge(item.status)[1]) }}</StatusPill>
           </button>
         </div>
       </section>
-      <section class="panel space-y-4">
+      <section class="dashboard-card p-5 space-y-4">
         <div class="flex items-center gap-3 flex-wrap">
           <h3 class="font-semibold text-base">{{ selected.name }}</h3>
-          <span class="badge" :class="current.failures ? 'error' : current.state" role="status">{{ current.failures ? t('healthDegraded') : t(labels[current.state]) }}</span>
-          <button v-if="active" class="btn ml-auto" :disabled="busy" @click="run(() => api.disableTunnel(mode))">{{ current.state === 'retrying' ? t('cancelRetry') : t('stopTunnel') }}</button>
+          <StatusPill :tone="badge(current)[0]">{{ t(badge(current)[1]) }}</StatusPill>
+          <router-link class="ml-auto text-[var(--accent)]" :to="{path:'/logs',query:{tab:'tunnel',mode}}">{{ t('viewLogs') }}</router-link>
+          <button v-if="active" class="btn" :disabled="busy" @click="run(() => api.disableTunnel(mode))">{{ current.state === 'retrying' ? t('cancelRetry') : t('stopTunnel') }}</button>
         </div>
         <p v-if="current.message" role="alert" class="warn">{{ serverMessage(current.message) }}</p>
         <p v-if="current.state === 'retrying'" class="muted">{{ t('connectionLostNextAttemptAt') }} {{ new Date(current.retry_at).toLocaleTimeString(locale) }}.</p>
@@ -109,8 +124,8 @@ onUnmounted(() => clearInterval(timer))
         <div v-if="current.url && current.state === 'online'">
           <div class="flex flex-wrap items-center gap-3 text-xs mb-4">
             <template v-if="current.checked_at">
-              <span :class="current.local_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('localGateway') }} · {{ t(current.local_ok ? 'healthOK' : 'failed') }}</span>
-              <span :class="current.public_ok ? 'text-emerald-500' : 'text-amber-500'">{{ t('publicRoute') }} · {{ t(!current.local_ok || current.unverified ? 'unchecked' : current.public_ok ? 'healthOK' : 'failed') }}</span>
+              <span :class="current.local_ok ? 'text-[var(--ok)]' : 'text-[var(--warning)]'">{{ t('localGateway') }} · {{ t(current.local_ok ? 'healthOK' : 'failed') }}</span>
+              <span :class="current.public_ok ? 'text-[var(--ok)]' : 'text-[var(--warning)]'">{{ t('publicRoute') }} · {{ t(!current.local_ok || current.unverified ? 'unchecked' : current.public_ok ? 'healthOK' : 'failed') }}</span>
               <span class="muted">{{ t('checkedAt') }} {{ new Date(current.checked_at).toLocaleTimeString(locale) }}</span>
             </template>
             <span v-else class="muted">{{ t('healthPending') }}</span>
@@ -151,7 +166,7 @@ onUnmounted(() => clearInterval(timer))
           <button class="btn primary" :disabled="busy || !installed || edit || needsToken || (named && !host.trim())" @click="start">{{ t('startTunnel') }}</button>
         </div>
       </section>
-      <TunnelGuide class="panel" :key="mode + guideURL" :provider="selected" :url="guideURL"
+      <TunnelGuide class="dashboard-card p-5" :key="mode + guideURL" :provider="selected" :url="guideURL"
         :origin="current.origin" :installed="installed" :active="active" />
       <p class="muted">{{ t('publicAccessRequiresAnAPIKey') }}</p>
     </template>
@@ -159,22 +174,11 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-.tunnels{color:#fafafa;font-size:14px}
-.light{color:#18181b}
-.muted{color:var(--muted);font-size:13px;line-height:1.6}
-.panel,.choice,.btn,.field{background:var(--surface);border:1px solid var(--line);border-radius:10px}
-.panel{padding:20px;border-radius:14px}
+.tunnels{font-size:14px}
+.choice{background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .choice{padding:14px;text-align:left;align-content:start}
 .choice[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
-.btn,.field{padding:9px 13px;font-size:13px;border-radius:8px}
-.field{background:var(--inset)}
-button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
-button:hover:not(:disabled){border-color:var(--accent)}
-.primary{background:#2563eb;border-color:#2563eb;color:white;font-weight:600}
-.badge,.warn{background:var(--inset);color:var(--muted);padding:4px 10px;border-radius:20px;font-size:12px}
-.online{color:#22c55e;background:#22c55e18}.light .online{color:#15803d}
-.connecting,.retrying{color:var(--accent)}
-.warn,.rate_limited,.error{background:#f59e0b16;color:#fbbf24}
-.light :is(.warn,.rate_limited,.error){color:#92400e}
+.choice:hover:enabled{border-color:var(--accent)}
+.warn{background:#f59e0b16;color:var(--warning)}
 .warn{border-radius:8px;padding:12px;font-size:14px}
 </style>

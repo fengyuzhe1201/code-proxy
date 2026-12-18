@@ -1,210 +1,134 @@
 <script setup>
-import { timeAgo, fmtNum } from '../i18n/format.js'
-import { ref, computed, watch } from 'vue'
-import { modes } from '../tunnels.js'
-import { serverMessage } from '../i18n/messages.js'
+import AppPagination from '../components/AppPagination.vue'
+import { useRequestPage } from '../useRequestPage.js'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api } from '../api.js'
-import PageHeader from '../components/PageHeader.vue'
 import { useI18n } from 'vue-i18n'
+import { api } from '../api.js'
+import { modes } from '../tunnels.js'
+import { usePolling } from '../usePolling.js'
+import { serverMessage } from '../i18n/messages.js'
+import { fmtNum, fmtCost, timeAgo } from '../i18n/format.js'
+import PageHeader from '../components/PageHeader.vue'
+import PeriodSelector from '../components/PeriodSelector.vue'
+import AppSelect from '../components/AppSelect.vue'
+import StatusPill from '../components/StatusPill.vue'
 
 const { t, locale } = useI18n()
+const providers = Object.fromEntries(modes.map(m => [m.id, m.name]))
 const route = useRoute()
 const tunnel = computed(() => route.query.tab === 'tunnel')
-const events = ref([])
-const error = ref('')
-const providerNames = Object.fromEntries(modes.map(({ id, name }) => [id, name]))
-function eventColor(kind) {
-  if (['online', 'verified', 'recovered'].includes(kind)) return 'text-emerald-500'
-  if (['error', 'rate_limited', 'disconnected', 'publicFailed', 'localFailed', 'warning'].includes(kind)) return 'text-amber-500'
-  return ''
+const period = ref(''), mode = ref(''), key = ref(''), account = ref(''), query = ref(''), slow = ref(false), issues = ref(false)
+watch(() => route.query, params => {
+  const param = name => typeof params[name] === 'string' ? params[name] : ''
+  mode.value = Object.hasOwn(providers, param('mode')) ? params.mode : ''
+  period.value = param('period')
+  query.value = param('q')
+  key.value = param('key')
+  account.value = param('account')
+  slow.value = issues.value = false
+}, { immediate:true })
+const { page, limit, total, rows:logs, loading:fetching, error:pageError, reload } = useRequestPage(50, () =>
+  tunnel.value ? null : { period:period.value, q:query.value.trim(), key:key.value, account:account.value, slow:slow.value ? 1 : 0 }
+)
+const events = ref([]), polling = ref(false), tunnelError = ref('')
+const loading = computed(() => tunnel.value ? polling.value : fetching.value)
+const error = computed(() => tunnel.value ? tunnelError.value : pageError.value)
+const options = computed(() => [{ value:'', label:t('allRoutes') }, ...modes.map(m => ({ value:m.id, label:m.name }))])
+const warnings = new Set(['error', 'rate_limited', 'disconnected', 'publicFailed', 'localFailed', 'warning', 'retrying'])
+const filtered = computed(() => events.value.filter(e =>
+  (!mode.value || mode.value === e.mode) && (!issues.value || warnings.has(e.kind))))
+const duration = ms => !ms ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'
+const timestamp = value => new Date(value).toLocaleString(locale.value)
+async function refreshEvents() {
+  if (!tunnel.value || polling.value) return
+  polling.value = true
+  tunnelError.value = ''
+  try { events.value = await api.tunnelLogs() || [] }
+  catch (e) { tunnelError.value = serverMessage(e.message) }
+  finally { polling.value = false }
 }
-let fetching = false
-async function refreshTunnel() {
-  if (fetching) return
-  fetching = true
-  try {
-    events.value = await api.tunnelLogs() || []
-    error.value = ''
-  } catch (e) {
-    error.value = serverMessage(e.message)
-  } finally { fetching = false }
-}
-
-const props = defineProps({ theme: String })
-
-const logs = ref([])
-const total = ref(0)
-const loading = ref(true)
-const page = ref(0)
-const limit = 50
-
-async function load() {
-  loading.value = true
-  const res = await api.listLogs(limit, page.value * limit)
-  logs.value = res.data || []
-  total.value = res.total || 0
-  loading.value = false
-}
-
-function nextPage() {
-  if ((page.value + 1) * limit < total.value) {
-    page.value++
-    load()
-  }
-}
-
-function prevPage() {
-  if (page.value > 0) {
-    page.value--
-    load()
-  }
-}
-
-function formatDuration(ms) {
-  if (!ms) return '-'
-  if (ms < 1000) return ms + 'ms'
-  return (ms / 1000).toFixed(1) + 's'
-}
-
-function effortBadge(effort) {
-  const light = props.theme === 'light'
-  switch (effort) {
-    case 'high': return { text: 'MAX', cls: light ? 'bg-red-100 text-red-700' : 'bg-red-400/10 text-red-400' }
-    case 'medium': return { text: 'MED', cls: light ? 'bg-yellow-100 text-yellow-700' : 'bg-yellow-400/10 text-yellow-400' }
-    case 'low': return { text: 'LOW', cls: light ? 'bg-green-100 text-green-700' : 'bg-green-400/10 text-green-400' }
-    default: return { text: '-', cls: 'text-gray-600' }
-  }
-}
-
-watch(tunnel, (active, _, onCleanup) => {
-  if (!active) return load()
-  refreshTunnel()
-  const timer = setInterval(() => { if (!document.hidden) refreshTunnel() }, 5000)
-  onCleanup(() => clearInterval(timer))
-}, { immediate: true })
+watch(tunnel, refreshEvents)
+usePolling(refreshEvents, 5000)
 </script>
 
 <template>
   <div>
     <PageHeader :title="t(tunnel ? 'tunnelLogs' : 'requestLogs')" :description="t(tunnel ? 'tunnelHistory' : 'detailedHistoryOfAllRequests')">
-      <button @click="tunnel ? refreshTunnel() : load()"
-              class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-              :class="props.theme === 'light'
-                ? 'bg-gray-100 hover:bg-gray-200 text-gray-600'
-                : 'bg-zinc-900 hover:bg-zinc-800 text-gray-300'">
-        {{ t('refresh') }}
-      </button>
+      <button class="btn" :disabled="loading" @click="tunnel ? refreshEvents() : reload()">{{ t('refresh') }}</button>
     </PageHeader>
-
-    <nav class="flex gap-1 mb-4 text-sm font-medium">
-      <router-link v-for="item in [false, true]" :key="String(item)" :to="item ? '/logs?tab=tunnel' : '/logs'"
-        class="px-3 py-2 rounded-lg" :class="tunnel === item ? 'bg-blue-500/10 text-blue-500' : 'opacity-70'">
-        {{ t(item ? 'tunnelLogs' : 'requestLogs') }}
+    <nav class="flex gap-2 mb-4">
+      <router-link v-for="tab in [false,true]" :key="String(tab)" :to="tab ? '/logs?tab=tunnel' : '/logs'"
+        class="rounded-lg px-3 py-2 text-sm font-medium" :class="tab === tunnel ? 'bg-blue-500/10 text-[var(--accent)]' : 'text-[var(--muted)]'">
+        {{ t(tab ? 'tunnelLogs' : 'requestLogs') }}
       </router-link>
     </nav>
-    <section v-if="tunnel" class="dashboard-card overflow-x-auto">
-      <p v-if="error" class="p-4 text-red-500" role="alert">{{ error }}</p>
-      <p v-else-if="!events.length" class="text-center opacity-60 p-8 text-sm">{{ t('noLogsRecorded') }}</p>
-      <div v-for="item in events" :key="item.at" class="grid gap-2 sm:grid-cols-[12rem_10rem_1fr] items-baseline border-b last:border-0 border-gray-500/15 px-4 py-3 text-sm">
-        <time class="opacity-70 text-xs tabular-nums">{{ new Date(item.at).toLocaleString(locale) }}</time>
-        <span>{{ providerNames[item.mode] || item.mode }}</span>
-        <div class="flex flex-wrap gap-2 items-baseline">
-          <strong class="font-medium" :class="eventColor(item.kind)">{{ t(`tunnelEvent_${item.kind}`) }}</strong>
-          <span class="text-xs opacity-75 break-words">{{ serverMessage(item.detail) }}</span>
-        </div>
-      </div>
-    </section>
-    <div v-else class="dashboard-card overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead>
-          <tr class="border-b border-gray-500/15">
-            <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('modelLabelTitle') }}</th>
-            <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('effort') }}</th>
-            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('in') }}</th>
-            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('out') }}</th>
-            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('duration') }}</th>
-            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium whitespace-nowrap opacity-60" :title="t('serverTimingHint')">{{ t('firstText') }}</th>
-            <th class="text-left px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('key') }}</th>
-            <th class="text-right px-4 py-3 text-xs uppercase tracking-wider font-medium"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('when') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading">
-            <td colspan="8" class="px-4 py-8 text-center text-xs"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('loading') }}</td>
-          </tr>
-          <tr v-else-if="logs.length === 0">
-            <td colspan="8" class="px-4 py-8 text-center text-xs"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('noLogsRecorded') }}</td>
-          </tr>
-          <tr v-for="log in logs" :key="log.id"
-              class="border-b last:border-0 border-gray-500/15 transition-colors hover:bg-gray-500/5">
-            <td class="px-4 py-2.5">
-              <span class="font-mono text-xs" :class="props.theme === 'light' ? 'text-gray-800' : 'text-white'">{{ log.model }}</span>
-            </td>
-            <td class="px-4 py-2.5">
-              <span :class="effortBadge(log.effort).cls"
-                    class="text-xs px-1.5 py-0.5 rounded font-mono">
-                {{ effortBadge(log.effort).text }}
-              </span>
-            </td>
-            <td class="px-4 py-2.5 text-right">
-              <span class="text-blue-400 text-xs font-mono">{{ fmtNum(log.input_tokens) }}</span>
-            </td>
-            <td class="px-4 py-2.5 text-right">
-              <span class="text-green-400 text-xs font-mono">{{ fmtNum(log.output_tokens) }}</span>
-            </td>
-            <td class="px-4 py-2.5 text-right text-xs font-mono"
-                :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">{{ formatDuration(log.duration_ms) }}</td>
-            <td class="px-4 py-2.5 text-right text-xs whitespace-nowrap tabular-nums" :title="t('serverTimingHint')">
-              <template v-if="log.worker">
-                <span class="text-blue-400">{{ formatDuration(log.first_text_ms) }}</span>
-                <div class="opacity-70">{{ t(log.worker === 'reused' ? 'workerReused' : 'workerNew') }} · {{ log.acquire_ms }}ms</div>
-              </template>
-              <span v-else class="opacity-50">—</span>
-            </td>
-            <td class="px-4 py-2.5">
-              <span class="text-xs truncate block max-w-[100px]"
-                    :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-                {{ log.api_key_name || '-' }}
-              </span>
-            </td>
-            <td class="px-4 py-2.5 text-right text-xs"
-                :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ timeAgo(log.created_at) }}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <!-- Pagination -->
-      <div v-if="total > limit" class="flex items-center justify-between px-4 py-3 border-t border-gray-500/15">
-        <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-          {{ page * limit + 1 }}-{{ Math.min((page + 1) * limit, total) }} {{ t('of') }} {{ fmtNum(total) }}
-        </span>
-        <div class="flex gap-1">
-          <button @click="prevPage" :disabled="page === 0"
-                  class="px-3 py-1 rounded text-xs disabled:opacity-30 transition-colors"
-                  :class="props.theme === 'light'
-                    ? 'bg-gray-100 text-gray-500 hover:text-gray-700'
-                    : 'bg-zinc-900 text-gray-400 hover:text-white'">
-            {{ t('previous') }}
-          </button>
-          <button @click="nextPage" :disabled="(page + 1) * limit >= total"
-                  class="px-3 py-1 rounded text-xs disabled:opacity-30 transition-colors"
-                  :class="props.theme === 'light'
-                    ? 'bg-gray-100 text-gray-500 hover:text-gray-700'
-                    : 'bg-zinc-900 text-gray-400 hover:text-white'">
-            {{ t('next') }}
-          </button>
-        </div>
-      </div>
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <template v-if="tunnel">
+        <div class="w-56 max-w-full"><AppSelect v-model="mode" :options="options" :label="t('tunnelProvider')" /></div>
+        <button class="btn" :aria-pressed="issues" @click="issues = !issues">{{ t('issuesOnly') }}</button>
+      </template>
+      <template v-else>
+        <input type="search" class="field min-w-0 grow basis-56" v-model="query" :placeholder="t('logSearch')" :aria-label="t('logSearch')" />
+        <PeriodSelector v-model="period" />
+        <button class="btn" :aria-pressed="slow" @click="slow = !slow">{{ t('slowOnly') }}</button>
+        <button v-if="account" class="btn" @click="account = ''">{{ t('account') }} · {{ account.slice(-6) }} ×</button>
+        <button v-if="key" class="btn" @click="key = ''">{{ t('key') }} · {{ logs[0]?.api_key_name || key.slice(-6) }} ×</button>
+      </template>
+      <span class="muted ml-auto tabular-nums" v-if="tunnel && !error">{{ t('recordCount', { count: fmtNum(filtered.length) }) }}</span>
     </div>
+    <section class="dashboard-card">
+      <p v-if="error" role="alert" class="p-5 text-[var(--danger)]">{{ error }}</p>
+      <p v-else-if="!(tunnel ? filtered : logs).length" class="muted p-8 text-center">{{ t(loading ? 'loading' : 'noMatch') }}</p>
+      <template v-else-if="tunnel">
+        <div v-for="(e,i) in filtered" :key="e.at + i" class="grid gap-2 md:grid-cols-[11rem_10rem_1fr] items-baseline border-b last:border-0 border-[var(--line)] px-4 py-3 text-sm">
+          <time class="muted tabular-nums">{{ timestamp(e.at) }}</time>
+          <router-link class="text-[var(--accent)]" :to="{path:'/tunnel',query:{mode:e.mode}}">{{ providers[e.mode] || e.mode }} ↗</router-link>
+          <div class="flex flex-wrap gap-2 items-baseline">
+            <StatusPill :tone="warnings.has(e.kind) ? 'warning' : ['recovered','verified','online'].includes(e.kind) ? 'active' : ''">{{ t(`tunnelEvent_${e.kind}`) }}</StatusPill>
+            <span class="muted break-all">{{ serverMessage(e.detail) }}</span>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="columns hidden lg:grid muted border-b border-[var(--line)]">
+          <span>{{ t('modelLabelTitle') }}</span><span>{{ t('key') }}</span>
+          <span>{{ t('in') }} / {{ t('out') }}</span><span :title="t('serverTimingHint')">{{ t('firstText') }}</span>
+          <span>{{ t('duration') }}</span><span>{{ t('when') }}</span>
+        </div>
+        <details v-for="l in logs" :key="l.id" class="border-b last:border-0 border-[var(--line)]">
+          <summary class="columns grid text-xs cursor-pointer hover:bg-[var(--inset)]">
+            <strong class="break-all font-mono">{{ l.model }}</strong>
+            <span class="break-all">{{ l.api_key_name || '—' }}</span>
+            <span><small>{{ t('in') }} / {{ t('out') }}</small>{{ fmtNum(l.input_tokens) }} / {{ fmtNum(l.output_tokens) }}</span>
+            <span><small>{{ t('firstText') }}</small>{{ duration(l.first_text_ms) }}</span>
+            <span :class="{'text-[var(--warning)]': l.duration_ms >= 10000}"><small>{{ t('duration') }}</small>{{ duration(l.duration_ms) }}</span>
+            <span :title="timestamp(l.created_at)">{{ timeAgo(l.created_at) }} <b aria-hidden="true">⌄</b></span>
+          </summary>
+          <div class="flex gap-x-5 gap-y-2 flex-wrap bg-[var(--inset)] px-4 py-3 muted break-all">
+            <time>{{ timestamp(l.created_at) }}</time>
+            <span>{{ t('provider') }} · {{ l.provider }}</span>
+            <span>{{ t('effort') }} · {{ l.effort || '—' }}</span>
+            <span>{{ t('estimatedCost') }} · {{ fmtCost(l.estimated_cost) }}</span>
+            <span v-if="l.worker">{{ t(l.worker === 'reused' ? 'workerReused' : 'workerNew') }} · {{ l.acquire_ms }} ms</span>
+          </div>
+        </details>
+      </template>
+    </section>
+    <AppPagination v-if="!tunnel" v-model:page="page" v-model:limit="limit" :total="total" :loading="loading" class="mt-4" />
   </div>
 </template>
+
+<style scoped>
+.btn[aria-pressed=true]{background:var(--inset);color:var(--accent);border-color:currentColor}
+.columns{grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px;align-items:center;font-variant-numeric:tabular-nums}
+.columns span:nth-child(even){text-align:right}
+.columns small{display:block;color:var(--muted);font-size:11px}
+details[open] b{display:inline-block;transform:rotate(180deg)}
+@media(min-width:1024px){
+  .columns{grid-template-columns:2fr 1.3fr 1.3fr 1fr 1fr 1fr}
+  .columns span:nth-child(2){text-align:left}
+  .columns span:nth-child(n+3){text-align:right}
+  .columns small{display:none}
+}
+</style>

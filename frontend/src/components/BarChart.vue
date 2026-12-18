@@ -6,7 +6,6 @@ const { t, locale } = useI18n()
 
 const props = defineProps({
   items: { type: Array, default: () => [] },   // [{ label, value, color?, sub? }]
-  theme: { type: String, default: 'dark' },
   maxBars: { type: Number, default: 8 },
   valueFormatter: Function,
   barHeight: { type: Number, default: 28 },
@@ -25,8 +24,7 @@ const colors = ['#3b82f6', '#f97316', '#10b981', '#8b5cf6', '#ef4444', '#06b6d4'
 <template>
   <div class="space-y-1.5">
     <div v-for="(item, idx) in visibleItems" :key="idx" class="flex items-center gap-2" :style="{ height: barHeight + 'px' }">
-      <div class="w-28 min-w-[7rem] truncate text-xs text-right pr-1"
-           :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'"
+      <div class="w-20 shrink-0 sm:w-28 truncate text-xs text-right pr-1 text-[var(--muted)]"
            :title="item.label">
         {{ item.label }}
       </div>
@@ -40,12 +38,10 @@ const colors = ['#3b82f6', '#f97316', '#10b981', '#8b5cf6', '#ef4444', '#06b6d4'
           <div class="absolute inset-0 rounded-sm opacity-0 group-hover:opacity-100 transition-opacity"
                :style="{ backgroundColor: item.color || colors[idx % colors.length] }"></div>
         </div>
-        <span class="ml-2 text-xs font-medium whitespace-nowrap"
-              :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">
+        <span class="ml-2 text-xs font-medium whitespace-nowrap text-[var(--muted)]">
           {{ valueFormatter ? valueFormatter(item.value) : item.value.toLocaleString(locale) }}
         </span>
-        <span v-if="item.sub" class="ml-1 text-[10px] whitespace-nowrap"
-              :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
+        <span v-if="item.sub" class="hidden sm:inline ml-1 text-[11px] whitespace-nowrap text-[var(--muted)]">
           {{ item.sub }}
         </span>
       </div>

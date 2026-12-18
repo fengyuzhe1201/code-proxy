@@ -1,4 +1,7 @@
 <script setup>
+import { ask, copyText, notify } from '../feedback.js'
+import ModelLink from '../components/ModelLink.vue'
+import AppDialog from '../components/AppDialog.vue'
 import { serverMessage } from '../i18n/messages.js'
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
@@ -11,16 +14,17 @@ const props = defineProps({ theme: String })
 
 const accounts = ref([])
 const loading = ref(true)
-const showAddForm = ref(false)
-const addProviderType = ref('')
-const addAuthMode = ref('apikey')
+const adding = ref(null)
+const addProviderType = computed(() => adding.value?.type)
 const addForm = ref({ label: '', api_key: '', base_url: '', metadata: {} })
 const oauthState = ref(null)
 const oauthCallbackUrl = ref('')
-const oauthProviders = ref([])
-const expandedModels = ref('')
+const query = ref('')
+const filter = ref('all')
+const browsing = ref(null)
+const modelQuery = ref('')
+const modelFailure = ref(false)
 const providerModels = ref({})
-const copiedModelId = ref('')
 const editAccount = ref(null)
 const editForm = ref({ label: '', priority: 0 })
 const providerStatuses = ref([])
@@ -30,41 +34,41 @@ const testResults = ref({})
 
 // CLI Tools (auto-detected from environment, proxy communicates with local CLIs)
 const cliCatalog = [
-  { type: 'claude-cli', label: 'Claude Code', icon: '/providers/claude.png', color: '#D97757', textIcon: 'CC', descKey: 'detectedFromLocalMachine', auth: [], prefix: 'cli-cc', category: 'cli' },
-  { type: 'codex-cli', label: 'OpenAI Codex', icon: '/providers/codex.png', color: '#3B82F6', textIcon: 'CX', descKey: 'detectedFromLocalMachine', auth: [], prefix: 'cli-codex', category: 'cli' },
-  { type: 'gemini-cli', label: 'Gemini CLI', icon: '/providers/gemini-cli.png', color: '#4285F4', textIcon: 'GC', descKey: 'detectedFromLocalMachine', auth: [], prefix: 'cli-gc', category: 'cli' },
+  { type: 'claude-cli', label: 'Claude Code', icon: '/providers/claude.png', color: '#D97757', textIcon: 'CC', descKey: 'detectedFromLocalMachine', prefix: 'cli-cc', category: 'cli' },
+  { type: 'codex-cli', label: 'OpenAI Codex', icon: '/providers/codex.png', color: '#3B82F6', textIcon: 'CX', descKey: 'detectedFromLocalMachine', prefix: 'cli-codex', category: 'cli' },
+  { type: 'gemini-cli', label: 'Gemini CLI', icon: '/providers/gemini-cli.png', color: '#4285F4', textIcon: 'GC', descKey: 'detectedFromLocalMachine', prefix: 'cli-gc', category: 'cli' },
 ]
 
 // OAuth Providers (subscription-based tokens via OAuth, like 9router)
 const oauthCatalog = [
-  { type: 'claude-cli', label: 'Claude Code', icon: '/providers/claude.png', color: '#D97757', textIcon: 'CC', descKey: 'claudeMaxSubscription', auth: ['oauth'], oauthName: 'claude', prefix: 'cc', category: 'oauth' },
-  { type: 'codex-cli', label: 'OpenAI Codex', icon: '/providers/codex.png', color: '#3B82F6', textIcon: 'CX', descKey: 'codexProSubscription', auth: ['oauth'], oauthName: 'codex', prefix: 'codex', category: 'oauth' },
-  { type: 'gemini-cli', label: 'Gemini CLI', icon: '/providers/gemini-cli.png', color: '#4285F4', textIcon: 'GC', descKey: 'googleAISubscription', auth: ['oauth'], oauthName: 'gemini', prefix: 'gc', category: 'oauth' },
-  { type: 'antigravity', label: 'Antigravity', icon: '/providers/antigravity.png', color: '#F59E0B', textIcon: 'AG', desc: 'Google Cloud Code', auth: ['oauth'], oauthName: 'antigravity', prefix: 'ag', category: 'oauth' },
-  { type: 'github-copilot', label: 'GitHub Copilot', icon: '/providers/github.png', color: '#333333', textIcon: 'GH', descKey: 'githubCopilotSubscription', auth: ['oauth'], oauthName: 'github', prefix: 'github', category: 'oauth' },
+  { type: 'claude-cli', label: 'Claude Code', icon: '/providers/claude.png', color: '#D97757', textIcon: 'CC', descKey: 'claudeMaxSubscription', prefix: 'cc', category: 'oauth' },
+  { type: 'codex-cli', label: 'OpenAI Codex', icon: '/providers/codex.png', color: '#3B82F6', textIcon: 'CX', descKey: 'codexProSubscription', prefix: 'codex', category: 'oauth' },
+  { type: 'gemini-cli', label: 'Gemini CLI', icon: '/providers/gemini-cli.png', color: '#4285F4', textIcon: 'GC', descKey: 'googleAISubscription', prefix: 'gc', category: 'oauth' },
+  { type: 'antigravity', label: 'Antigravity', icon: '/providers/antigravity.png', color: '#F59E0B', textIcon: 'AG', desc: 'Google Cloud Code', prefix: 'ag', category: 'oauth' },
+  { type: 'github-copilot', label: 'GitHub Copilot', icon: '/providers/github.png', color: '#333333', textIcon: 'GH', descKey: 'githubCopilotSubscription', prefix: 'github', category: 'oauth' },
 ]
 
 // API Key Providers (pay-per-token)
 const apikeyCatalog = [
-  { type: 'anthropic-api', label: 'Anthropic', icon: '/providers/anthropic.png', color: '#D97757', textIcon: 'AN', desc: 'Claude Sonnet, Opus, Haiku', auth: ['apikey'], prefix: 'anthropic', category: 'apikey' },
-  { type: 'openai-api', label: 'OpenAI', icon: '/providers/openai.png', color: '#10A37F', textIcon: 'OA', desc: 'GPT-5, o3, o4-mini', auth: ['apikey'], prefix: 'openai', category: 'apikey' },
-  { type: 'gemini-api', label: 'Gemini', icon: '/providers/gemini.png', color: '#4285F4', textIcon: 'GE', desc: 'Gemini 2.5 Pro/Flash', auth: ['apikey'], prefix: 'gemini', category: 'apikey' },
-  { type: 'generic-openai', label: 'DeepSeek', icon: '/providers/deepseek.png', color: '#4D6BFE', textIcon: 'DS', desc: 'DeepSeek Chat/Coder/Reasoner', auth: ['apikey'], defaultBaseUrl: 'https://api.deepseek.com', prefix: 'deepseek', category: 'apikey' },
-  { type: 'generic-openai', label: 'Groq', icon: '/providers/groq.png', color: '#F55036', textIcon: 'GQ', desc: 'Llama, Mixtral via Groq', auth: ['apikey'], defaultBaseUrl: 'https://api.groq.com/openai', providerSubtype: 'groq', prefix: 'groq', category: 'apikey' },
-  { type: 'generic-openai', label: 'xAI (Grok)', icon: '/providers/xai.png', color: '#1DA1F2', textIcon: 'XA', descKey: 'grokModels', auth: ['apikey'], defaultBaseUrl: 'https://api.x.ai', providerSubtype: 'xai', prefix: 'xai', category: 'apikey' },
-  { type: 'generic-openai', label: 'Mistral', icon: '/providers/mistral.png', color: '#FF7000', textIcon: 'MI', desc: 'Mistral, Codestral', auth: ['apikey'], defaultBaseUrl: 'https://api.mistral.ai', providerSubtype: 'mistral', prefix: 'mistral', category: 'apikey' },
-  { type: 'generic-openai', label: 'OpenRouter', icon: '/providers/openrouter.png', color: '#F97316', textIcon: 'OR', descKey: 'multiProviderGateway', auth: ['apikey'], defaultBaseUrl: 'https://openrouter.ai/api', providerSubtype: 'openrouter', prefix: 'openrouter', category: 'apikey' },
-  { type: 'generic-openai', label: 'Together AI', icon: '/providers/together.png', color: '#0F6FFF', textIcon: 'TG', desc: 'Llama, Mixtral via Together', auth: ['apikey'], defaultBaseUrl: 'https://api.together.xyz', providerSubtype: 'together', prefix: 'together', category: 'apikey' },
-  { type: 'generic-openai', label: 'Fireworks AI', icon: '/providers/fireworks.png', color: '#7B2EF2', textIcon: 'FW', descKey: 'fastInference', auth: ['apikey'], defaultBaseUrl: 'https://api.fireworks.ai/inference', providerSubtype: 'fireworks', prefix: 'fireworks', category: 'apikey' },
-  { type: 'generic-openai', label: 'Cerebras', icon: '/providers/cerebras.png', color: '#FF4F00', textIcon: 'CB', descKey: 'ultraFastInference', auth: ['apikey'], defaultBaseUrl: 'https://api.cerebras.ai', providerSubtype: 'cerebras', prefix: 'cerebras', category: 'apikey' },
-  { type: 'generic-openai', label: 'Perplexity', icon: '/providers/perplexity.png', color: '#20808D', textIcon: 'PP', descKey: 'searchAugmentedAI', auth: ['apikey'], defaultBaseUrl: 'https://api.perplexity.ai', providerSubtype: 'perplexity', prefix: 'perplexity', category: 'apikey' },
-  { type: 'generic-openai', label: 'NVIDIA NIM', icon: '/providers/nvidia.png', color: '#76B900', textIcon: 'NV', descKey: 'nvidiaInference', auth: ['apikey'], defaultBaseUrl: 'https://integrate.api.nvidia.com', providerSubtype: 'nvidia', prefix: 'nvidia', category: 'apikey' },
-  { type: 'generic-openai', label: 'Cohere', icon: '/providers/cohere.png', color: '#39594D', textIcon: 'CO', descKey: 'commandModels', auth: ['apikey'], defaultBaseUrl: 'https://api.cohere.com', providerSubtype: 'cohere', prefix: 'cohere', category: 'apikey' },
-  { type: 'generic-openai', label: 'Ollama (Local)', icon: null, color: '#6B7280', textIcon: 'OL', descKey: 'localModelsViaOllama', auth: ['apikey'], defaultBaseUrl: 'http://localhost:11434', providerSubtype: 'ollama', prefix: 'ollama', category: 'apikey' },
-  { type: 'generic-openai', label: 'Custom Endpoint', icon: null, color: '#6B7280', textIcon: '?', descKey: 'anyOpenAICompatibleAPI', auth: ['apikey'], prefix: 'generic', category: 'apikey' },
+  { type: 'anthropic-api', label: 'Anthropic', icon: '/providers/anthropic.png', color: '#D97757', textIcon: 'AN', desc: 'Claude Sonnet, Opus, Haiku', prefix: 'anthropic', category: 'apikey' },
+  { type: 'openai-api', label: 'OpenAI', icon: '/providers/openai.png', color: '#10A37F', textIcon: 'OA', desc: 'GPT-5, o3, o4-mini', prefix: 'openai', category: 'apikey' },
+  { type: 'gemini-api', label: 'Gemini', icon: '/providers/gemini.png', color: '#4285F4', textIcon: 'GE', desc: 'Gemini 2.5 Pro/Flash', prefix: 'gemini', category: 'apikey' },
+  { type: 'generic-openai', label: 'DeepSeek', icon: '/providers/deepseek.png', color: '#4D6BFE', textIcon: 'DS', desc: 'DeepSeek Chat/Coder/Reasoner', defaultBaseUrl: 'https://api.deepseek.com', prefix: 'deepseek', category: 'apikey' },
+  { type: 'generic-openai', label: 'Groq', icon: '/providers/groq.png', color: '#F55036', textIcon: 'GQ', desc: 'Llama, Mixtral via Groq', defaultBaseUrl: 'https://api.groq.com/openai', providerSubtype: 'groq', prefix: 'groq', category: 'apikey' },
+  { type: 'generic-openai', label: 'xAI (Grok)', icon: '/providers/xai.png', color: '#1DA1F2', textIcon: 'XA', descKey: 'grokModels', defaultBaseUrl: 'https://api.x.ai', providerSubtype: 'xai', prefix: 'xai', category: 'apikey' },
+  { type: 'generic-openai', label: 'Mistral', icon: '/providers/mistral.png', color: '#FF7000', textIcon: 'MI', desc: 'Mistral, Codestral', defaultBaseUrl: 'https://api.mistral.ai', providerSubtype: 'mistral', prefix: 'mistral', category: 'apikey' },
+  { type: 'generic-openai', label: 'OpenRouter', icon: '/providers/openrouter.png', color: '#F97316', textIcon: 'OR', descKey: 'multiProviderGateway', defaultBaseUrl: 'https://openrouter.ai/api', providerSubtype: 'openrouter', prefix: 'openrouter', category: 'apikey' },
+  { type: 'generic-openai', label: 'Together AI', icon: '/providers/together.png', color: '#0F6FFF', textIcon: 'TG', desc: 'Llama, Mixtral via Together', defaultBaseUrl: 'https://api.together.xyz', providerSubtype: 'together', prefix: 'together', category: 'apikey' },
+  { type: 'generic-openai', label: 'Fireworks AI', icon: '/providers/fireworks.png', color: '#7B2EF2', textIcon: 'FW', descKey: 'fastInference', defaultBaseUrl: 'https://api.fireworks.ai/inference', providerSubtype: 'fireworks', prefix: 'fireworks', category: 'apikey' },
+  { type: 'generic-openai', label: 'Cerebras', icon: '/providers/cerebras.png', color: '#FF4F00', textIcon: 'CB', descKey: 'ultraFastInference', defaultBaseUrl: 'https://api.cerebras.ai', providerSubtype: 'cerebras', prefix: 'cerebras', category: 'apikey' },
+  { type: 'generic-openai', label: 'Perplexity', icon: '/providers/perplexity.png', color: '#20808D', textIcon: 'PP', descKey: 'searchAugmentedAI', defaultBaseUrl: 'https://api.perplexity.ai', providerSubtype: 'perplexity', prefix: 'perplexity', category: 'apikey' },
+  { type: 'generic-openai', label: 'NVIDIA NIM', icon: '/providers/nvidia.png', color: '#76B900', textIcon: 'NV', descKey: 'nvidiaInference', defaultBaseUrl: 'https://integrate.api.nvidia.com', providerSubtype: 'nvidia', prefix: 'nvidia', category: 'apikey' },
+  { type: 'generic-openai', label: 'Cohere', icon: '/providers/cohere.png', color: '#39594D', textIcon: 'CO', descKey: 'commandModels', defaultBaseUrl: 'https://api.cohere.com', providerSubtype: 'cohere', prefix: 'cohere', category: 'apikey' },
+  { type: 'generic-openai', label: 'Ollama (Local)', icon: null, color: '#6B7280', textIcon: 'OL', descKey: 'localModelsViaOllama', defaultBaseUrl: 'http://localhost:11434', providerSubtype: 'ollama', prefix: 'ollama', category: 'apikey' },
+  { type: 'generic-openai', label: 'Custom Endpoint', icon: null, color: '#6B7280', textIcon: '?', descKey: 'anyOpenAICompatibleAPI', prefix: 'generic', category: 'apikey' },
 ]
 
-const allCatalog = [...cliCatalog, ...oauthCatalog, ...apikeyCatalog]
+const knownSubtypes = new Set(apikeyCatalog.map(c => c.providerSubtype).filter(Boolean))
 
 const categories = [
   { key: 'cli', label: 'cliTools', descKey: 'detectedFromLocalMachine', catalog: cliCatalog },
@@ -72,9 +76,21 @@ const categories = [
   { key: 'apikey', label: 'apiKeyProviders', descKey: 'connectViaAPIKey', catalog: apikeyCatalog },
 ]
 
-function getProviderStatus(providerType) {
-  return providerStatuses.value.find(s => s.type === providerType)
-}
+const filters = [
+  { key: 'all', label: 'allProviders' }, { key: 'configured', label: 'configured' }, ...categories
+]
+const configured = c => c.category === 'cli' ? getCliStatus(c).detected : accountsForCatalog(c).length > 0
+const visible = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  return categories.flatMap(cat => {
+    if (!['all', 'configured', cat.key].includes(filter.value)) return []
+    const catalog = cat.catalog.filter(c =>
+      (filter.value !== 'configured' || configured(c)) &&
+      [c.label, c.prefix, ...accountsForCatalog(c).map(a => a.label)].some(v => v?.toLowerCase().includes(term)))
+    catalog.sort((a, b) => Number(configured(b)) - Number(configured(a)))
+    return catalog.length ? [{ ...cat, catalog }] : []
+  })
+})
 
 function accountsForCatalog(catalogItem) {
   return accounts.value.filter(a => {
@@ -89,8 +105,7 @@ function accountsForCatalog(catalogItem) {
       return a.provider_type === catalogItem.type && a.metadata?.provider_subtype === catalogItem.providerSubtype
     }
     if (catalogItem.type === 'generic-openai' && !catalogItem.providerSubtype) {
-      const knownSubtypes = allCatalog.filter(c => c.providerSubtype).map(c => c.providerSubtype)
-      return a.provider_type === 'generic-openai' && !knownSubtypes.includes(a.metadata?.provider_subtype)
+      return a.provider_type === 'generic-openai' && !knownSubtypes.has(a.metadata?.provider_subtype)
     }
     // For apikey category, only show apikey accounts
     if (catalogItem.category === 'apikey') {
@@ -98,23 +113,6 @@ function accountsForCatalog(catalogItem) {
     }
     return a.provider_type === catalogItem.type
   })
-}
-
-function accountCount(catalogItem) {
-  return accountsForCatalog(catalogItem).length
-}
-
-function getCatalogInfo(providerType) {
-  return allCatalog.find(c => c.type === providerType) || { label: providerType, icon: null, color: '#6B7280', textIcon: '?' }
-}
-
-function supportsOAuth(providerType) {
-  const c = allCatalog.find(c => c.type === providerType)
-  return c?.auth?.includes('oauth')
-}
-
-function catalogKey(c) {
-  return c.prefix || c.label
 }
 
 function onImgError(key) {
@@ -139,17 +137,13 @@ function getCliStatus(catalogItem) {
 // --- Actions ---
 
 async function load() {
-  accounts.value = await api.listAccounts()
-  try { oauthProviders.value = await api.listOAuthProviders() } catch {}
+  try { accounts.value = await api.listAccounts() } catch (e) { notify(serverMessage(e.message), true) }
   try { providerStatuses.value = await api.getProviderStatuses() } catch {}
   loading.value = false
 }
 
 function openAddForm(catalogItem) {
-  addProviderType.value = catalogItem.type
-  addAuthMode.value = catalogItem.auth.includes('oauth') && !catalogItem.auth.includes('apikey')
-    ? 'oauth'
-    : catalogItem.auth.includes('oauth') ? 'oauth' : 'apikey'
+  adding.value = catalogItem
   addForm.value = {
     label: '',
     api_key: '',
@@ -158,11 +152,11 @@ function openAddForm(catalogItem) {
   }
   oauthState.value = null
   oauthCallbackUrl.value = ''
-  showAddForm.value = true
 }
 
 function closeAddForm() {
-  showAddForm.value = false
+  adding.value = null
+  addForm.value.api_key = ''
   oauthState.value = null
 }
 
@@ -249,7 +243,7 @@ async function refreshAccountToken(a) {
 }
 
 async function deleteAccount(a) {
-  if (!confirm(t('deleteAccountName', { name: a.label }))) return
+  if (!await ask(t('deleteAccountName', { name: a.label }))) return
   await api.deleteAccount(a.id)
   await load()
 }
@@ -292,36 +286,27 @@ function isCooldown(a) {
 
 function statusBadge(a) {
   const light = props.theme === 'light'
-  if (!a.is_active) return { text: 'Inactive', cls: light ? 'bg-gray-100 text-gray-500' : 'bg-gray-500/10 text-gray-500' }
+  if (!a.is_active) return { text: t('paused'), cls: light ? 'bg-gray-100 text-gray-500' : 'bg-gray-500/10 text-gray-500' }
   if (isExpired(a)) return { text: t('expired'), cls: light ? 'bg-red-100 text-red-700' : 'bg-red-400/10 text-red-400' }
-  if (isCooldown(a)) return { text: 'Cooldown', cls: light ? 'bg-yellow-100 text-yellow-700' : 'bg-yellow-400/10 text-yellow-400' }
+  if (isCooldown(a)) return { text: t('cooling'), cls: light ? 'bg-yellow-100 text-yellow-700' : 'bg-yellow-400/10 text-yellow-400' }
   return { text: t('active'), cls: light ? 'bg-green-100 text-green-700' : 'bg-green-400/10 text-green-400' }
 }
 
-async function toggleModels(c) {
-  const key = catalogKey(c)
-  if (expandedModels.value === key) {
-    expandedModels.value = ''
-    return
-  }
-  expandedModels.value = key
-  if (!providerModels.value[key]) {
-    try {
-      const data = await api.getProviderModels(c.type)
-      const allModels = data.models || []
-      const prefix = c.prefix + '/'
-      providerModels.value[key] = allModels.filter(m => m.id.startsWith(prefix))
-    } catch {
-      providerModels.value[key] = []
-    }
-  }
-}
-
-function copyToClipboard(text, modelId) {
-  navigator.clipboard.writeText(text)
-  if (modelId) {
-    copiedModelId.value = modelId
-    setTimeout(() => { if (copiedModelId.value === modelId) copiedModelId.value = '' }, 1500)
+const matchingModels = computed(() => {
+  const term = modelQuery.value.trim().toLowerCase()
+  return (providerModels.value[browsing.value?.prefix] || []).filter(m =>
+    m.id.toLowerCase().includes(term) || m.name?.toLowerCase().includes(term))
+})
+async function showModels(c) {
+  browsing.value = c
+  modelQuery.value = ''
+  modelFailure.value = false
+  if (providerModels.value[c.prefix]) return
+  try {
+    const { models } = await api.getProviderModels(c.type)
+    providerModels.value[c.prefix] = (models || []).filter(m => m.id.startsWith(c.prefix + '/'))
+  } catch {
+    if (browsing.value?.prefix === c.prefix) modelFailure.value = true
   }
 }
 
@@ -363,71 +348,70 @@ onMounted(load)
     <div v-if="loading" class="text-gray-500 text-center py-8">{{ t('loading') }}</div>
 
     <template v-else>
-      <!-- Categories: CLI Tools, OAuth Providers, API Key Providers -->
-      <div v-for="cat in categories" :key="cat.key" class="mb-8">
+      <div class="flex flex-wrap items-center gap-3 mb-6">
+        <input class="field grow sm:max-w-xs" type="search" v-model="query" :placeholder="t('findProvider')" :aria-label="t('findProvider')" />
+        <div class="flex flex-wrap gap-1">
+          <button v-for="f in filters" :key="f.key" class="btn" :class="{primary: filter === f.key}"
+                  :aria-pressed="filter === f.key" @click="filter = f.key">{{ t(f.label) }}</button>
+        </div>
+      </div>
+      <p v-if="!visible.length" class="muted dashboard-card p-5">{{ t('noMatch') }}</p>
+      <div v-for="cat in visible" :key="cat.key" class="mb-8">
         <div class="flex items-center gap-2 mb-3">
-          <h3 class="text-lg font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ t(cat.label) }}</h3>
-          <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t(cat.descKey) }}</span>
+          <h3 class="text-lg font-semibold text-[var(--cp-text)]">{{ t(cat.label) }}</h3>
+          <span class="text-xs text-[var(--muted)]">{{ t(cat.descKey) }}</span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          <div v-for="c in cat.catalog" :key="cat.key + '-' + catalogKey(c)"
-               class="border rounded-xl p-4 transition-all group"
-               :class="[
-                 props.theme === 'light' ? 'bg-white' : 'bg-zinc-900',
-                 expandedModels === catalogKey(c)
-                   ? 'border-blue-500/40 ring-1 ring-blue-500/20'
-                   : props.theme === 'light' ? 'border-gray-200 hover:border-gray-300 hover:shadow-sm' : 'border-zinc-800/50 hover:border-zinc-800'
-               ]">
+          <div v-for="c in cat.catalog" :key="cat.key + '-' + c.prefix"
+               class="dashboard-card p-4 flex flex-col">
             <!-- Card header -->
             <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden cursor-pointer"
-                   :style="{ backgroundColor: c.color + '15' }"
-                   @click="toggleModels(c)">
-                <img v-if="c.icon && !imgErrors[catalogKey(c)]"
+              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden "
+                   :style="{ backgroundColor: c.color + '15' }">
+                <img v-if="c.icon && !imgErrors[c.prefix]"
                      :src="c.icon" :alt="c.label"
                      class="w-7 h-7 object-contain rounded"
-                     @error="onImgError(catalogKey(c))" />
+                     @error="onImgError(c.prefix)" />
                 <span v-else class="text-sm font-bold" :style="{ color: c.color }">{{ c.textIcon }}</span>
               </div>
-              <div class="flex-1 min-w-0 cursor-pointer"
-                   @click="toggleModels(c)">
+              <div class="flex-1 min-w-0 ">
                 <div class="flex items-center gap-2">
-                  <p class="text-sm font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ c.label }}</p>
+                  <p class="text-sm font-semibold text-[var(--cp-text)]">{{ c.label }}</p>
                 </div>
                 <div class="flex items-center gap-1.5 mt-0.5">
                   <!-- CLI: show detected / not detected -->
                   <template v-if="cat.key === 'cli'">
                     <span v-if="getCliStatus(c).detected"
-                          class="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                          class="text-[11px] px-1.5 py-0.5 rounded-full font-medium"
                           :class="props.theme === 'light' ? 'bg-green-100 text-green-700' : 'bg-green-400/10 text-green-400'">
                       {{ t('detected') }}{{ getCliStatus(c).version ? ' (' + getCliStatus(c).version + ')' : '' }}
                     </span>
                     <span v-else
-                          class="text-[10px]" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('notDetected') }}</span>
+                          class="text-[11px] text-[var(--muted)]">{{ t('notDetected') }}</span>
                   </template>
                   <!-- OAuth / API Key: show connected accounts -->
                   <template v-else>
                     <template v-if="getProviderStats(c).connected > 0">
-                      <span class="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                      <span class="text-[11px] px-1.5 py-0.5 rounded-full font-medium"
                             :class="props.theme === 'light' ? 'bg-green-100 text-green-700' : 'bg-green-400/10 text-green-400'">
                         {{ getProviderStats(c).connected }} {{ t('connected') }}
                       </span>
                     </template>
                     <template v-if="getProviderStats(c).errors > 0">
-                      <span class="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                      <span class="text-[11px] px-1.5 py-0.5 rounded-full font-medium"
                             :class="props.theme === 'light' ? 'bg-red-100 text-red-700' : 'bg-red-400/10 text-red-400'">
                         {{ getProviderStats(c).errors }} {{ t('error') }}
                       </span>
                     </template>
                     <span v-if="getProviderStats(c).total === 0"
-                          class="text-[10px]" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ c.descKey ? t(c.descKey) : c.desc }}</span>
+                          class="text-[11px] text-[var(--muted)]">{{ c.descKey ? t(c.descKey) : c.desc }}</span>
                   </template>
                 </div>
               </div>
               <!-- Add button: only for OAuth and API Key sections -->
               <button v-if="cat.key !== 'cli'"
                       @click.stop="openAddForm(c)"
-                      class="text-xs px-2.5 py-1 rounded-lg font-medium transition-colors shrink-0 opacity-0 group-hover:opacity-100"
+                      class="text-xs px-2.5 py-1 rounded-lg font-medium transition-colors shrink-0"
                       :class="props.theme === 'light'
                         ? 'text-blue-600 hover:bg-blue-50'
                         : 'text-blue-400 hover:bg-blue-500/10'">
@@ -436,16 +420,14 @@ onMounted(load)
             </div>
 
             <!-- Connected accounts inline (not for CLI) -->
-            <div v-if="cat.key !== 'cli' && accountsForCatalog(c).length > 0" class="mt-3 pt-3 border-t space-y-1.5"
-                 :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
+            <div v-if="cat.key !== 'cli' && accountsForCatalog(c).length > 0" class="mt-3 pt-3 border-t space-y-1.5 border-[var(--line)]">
               <div v-for="a in accountsForCatalog(c)" :key="a.id"
                    class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg transition-colors cursor-pointer"
                    :class="props.theme === 'light' ? 'hover:bg-gray-50' : 'hover:bg-zinc-900/50'"
                    @click="openEditAccount(a)">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5">
-                    <span class="text-xs font-medium truncate"
-                          :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-300'">{{ a.label || t('unnamed') }}</span>
+                    <span class="text-xs font-medium truncate text-[var(--muted)]">{{ a.label || t('unnamed') }}</span>
                     <span :class="statusBadge(a).cls" class="text-[9px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap">
                       {{ statusBadge(a).text }}
                     </span>
@@ -457,27 +439,27 @@ onMounted(load)
                   <!-- Test result -->
                   <div v-if="testResults[a.id]" class="mt-0.5">
                     <span v-if="testResults[a.id].valid"
-                          class="text-[10px] font-medium" :class="props.theme === 'light' ? 'text-green-700' : 'text-green-400'">
+                          class="text-[11px] font-medium" :class="props.theme === 'light' ? 'text-green-700' : 'text-green-400'">
                       {{ t('connectedLabel') }}{{ testResults[a.id].latency_ms }}ms)
                     </span>
                     <span v-else
-                          class="text-[10px] font-medium" :class="props.theme === 'light' ? 'text-red-600' : 'text-red-400'" :title="testResults[a.id].error">
+                          class="text-[11px] font-medium" :class="props.theme === 'light' ? 'text-red-600' : 'text-red-400'" :title="testResults[a.id].error">
                       &#10007; {{ testResults[a.id].error }}
                     </span>
                   </div>
                   <div v-else-if="a.last_error" class="mt-0.5">
-                    <span class="text-[10px] truncate block max-w-[200px]"
+                    <span class="text-[11px] truncate block max-w-[200px]"
                           :class="props.theme === 'light' ? 'text-red-500' : 'text-red-400/70'" :title="a.last_error">{{ a.last_error }}</span>
                   </div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0" @click.stop>
                   <button @click="toggleAccount(a)"
-                          class="text-[10px] px-1.5 py-0.5 rounded transition-colors"
+                          class="text-[11px] px-1.5 py-0.5 rounded transition-colors"
                           :class="props.theme === 'light' ? 'text-gray-400 hover:text-gray-700 hover:bg-gray-100' : 'text-gray-500 hover:text-white hover:bg-zinc-900'">
                     {{ a.is_active ? t('pause') : t('on') }}
                   </button>
                   <button @click="deleteAccount(a)"
-                          class="text-[10px] px-1 py-0.5 rounded transition-colors"
+                          class="text-[11px] px-1 py-0.5 rounded transition-colors"
                           :class="props.theme === 'light' ? 'text-gray-400 hover:text-red-500 hover:bg-gray-100' : 'text-gray-500 hover:text-red-400 hover:bg-zinc-900'">
                     &#10005;
                   </button>
@@ -485,246 +467,180 @@ onMounted(load)
               </div>
             </div>
 
-            <!-- Models list (expanded) -->
-            <div v-if="expandedModels === catalogKey(c) && providerModels[catalogKey(c)]"
-                 class="mt-3 pt-3 border-t"
-                 :class="props.theme === 'light' ? 'border-gray-100' : 'border-zinc-800/50'">
-              <div v-if="providerModels[catalogKey(c)].length === 0"
-                   class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('noModelsRegistered') }}</div>
-              <div v-else class="flex flex-wrap gap-1.5">
-                <span v-for="m in providerModels[catalogKey(c)]" :key="m.id"
-                      class="relative text-[11px] px-2 py-1 rounded-md font-mono cursor-pointer transition-colors"
-                      :class="copiedModelId === m.id
-                        ? 'bg-green-500/20 text-green-400'
-                        : props.theme === 'light'
-                          ? 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                          : 'bg-zinc-900 text-gray-300 hover:bg-zinc-800'"
-                      :title="m.id"
-                      @click.stop="copyToClipboard(m.id, m.id)">
-                  {{ copiedModelId === m.id ? t('copiedLabel') : m.id }}
-                </span>
-              </div>
-              <p class="text-[10px] mt-2" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('clickToCopyModelID') }}</p>
+            <div class="mt-auto pt-3">
+              <button class="text-xs font-medium text-[var(--accent)] hover:underline" @click="showModels(c)">{{ t('browseModels') }} →</button>
             </div>
           </div>
         </div>
       </div>
+      <AppDialog v-if="browsing" wide :title="browsing.label + ' · ' + t('models')" @close="browsing = null">
+        <p class="muted mb-3">{{ t(browsing.category === 'cli' ? 'cliVerify' : 'catalogHint') }}</p>
+        <p v-if="modelFailure" role="alert">{{ t('couldNotLoadProviderModels') }} <button class="btn" @click="showModels(browsing)">{{ t('retry') }}</button></p>
+        <p v-else-if="!providerModels[browsing.prefix]">{{ t('loadingModels') }}</p>
+        <p v-else-if="!providerModels[browsing.prefix].length">{{ t('noModelsRegistered') }}</p>
+        <template v-else>
+          <input v-model="modelQuery" type="search" class="field w-full" :placeholder="t('searchModels')" :aria-label="t('searchModelsLabel')" />
+          <p v-if="!matchingModels.length" class="muted mt-3">{{ t('noMatch') }}</p>
+          <div v-for="m in matchingModels" :key="m.id" class="flex flex-wrap gap-2 items-center py-3 border-b border-[var(--line)]">
+            <code class="text-xs grow basis-48">{{ m.id }}</code>
+            <button class="btn" @click="copyText(m.id)">{{ t('copy') }}</button>
+            <ModelLink v-if="configured(browsing)" :model="m.id" />
+          </div>
+        </template>
+      </AppDialog>
 
-      <!-- Add Account Dialog -->
-      <div v-if="showAddForm"
-           class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4">
-        <div class="w-full max-w-xl border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-blue-200' : 'bg-zinc-900 border-blue-500/30'">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-sm font-semibold uppercase tracking-wider"
-                :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">
-              {{ t('addAccount') }} {{ getCatalogInfo(addProviderType).label }}
-            </h3>
-            <button @click="closeAddForm"
-                    class="text-sm" :class="props.theme === 'light' ? 'text-gray-400 hover:text-gray-600' : 'text-gray-400 hover:text-white'">
+      <AppDialog v-if="adding" wide :title="t('addAccount') + ' ' + adding.label" @close="closeAddForm">
+        <div v-if="adding.category === 'apikey'" class="space-y-3">
+          <div>
+            <label class="block text-xs mb-1 text-[var(--muted)]">{{ t('label') }}</label>
+            <input v-model="addForm.label" :placeholder="t('eGProductionTest')"
+                   class="w-full field" />
+          </div>
+          <div>
+            <label class="block text-xs mb-1 text-[var(--muted)]">API Key</label>
+            <input v-model="addForm.api_key" type="password" placeholder="sk-..."
+                   class="w-full font-mono field" />
+          </div>
+          <div v-if="addProviderType === 'generic-openai'">
+            <label class="block text-xs mb-1 text-[var(--muted)]">Base URL</label>
+            <input v-model="addForm.base_url" placeholder="https://api.example.com"
+                   class="w-full font-mono field" />
+          </div>
+          <button @click="createApiKeyAccount"
+                  class="btn primary">
+            {{ t('createAccount') }}
+          </button>
+        </div>
+
+        <!-- OAuth Flow -->
+        <div v-if="adding.category === 'oauth'" class="space-y-3">
+          <div v-if="!oauthState" class="space-y-3">
+            <div>
+              <label class="block text-xs mb-1 text-[var(--muted)]">{{ t('labelOptional') }}</label>
+              <input v-model="addForm.label" :placeholder="t('eGPersonalProduction')"
+                     class="w-full field" />
+            </div>
+            <p class="text-sm text-[var(--muted)]">
+              {{ t('clickToAuthenticateViaOAuthA') }}
+            </p>
+            <button @click="startOAuthFlow"
+                    class="btn primary">
+              {{ t('connectVia') }} {{ adding.label }}
+            </button>
+          </div>
+
+          <div v-else-if="oauthState.waiting" class="text-sm text-[var(--muted)]">
+            {{ t('startingOAuthFlow') }}
+          </div>
+
+          <div v-else-if="oauthState.authUrl && !oauthState.polling">
+            <div class="border rounded-lg p-4 mb-4"
+                 :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200' : 'bg-zinc-950 border-zinc-800'">
+              <p class="text-sm mb-2 text-[var(--muted)]">{{ t('clickTheLinkToAuthenticate') }}</p>
+              <a :href="oauthState.authUrl" target="_blank" rel="noopener"
+                 class="text-blue-400 hover:text-blue-300 text-sm underline break-all">{{ t('openLoginPage') }}</a>
+              <button @click="copyText(oauthState.authUrl)"
+                      class="text-xs ml-3" :class="props.theme === 'light' ? 'text-gray-400 hover:text-gray-600' : 'text-gray-500 hover:text-gray-300'">
+                {{ t('copyURLLabel') }}
+              </button>
+            </div>
+
+            <p class="text-xs mb-3 text-[var(--muted)]">{{ t('afterAuthenticatingChooseAnOption') }}</p>
+
+            <div class="space-y-3">
+              <button @click="waitForCallback"
+                      class="w-full btn primary">
+                {{ t('waitForAutomaticCallback') }}
+              </button>
+              <div class="flex items-center gap-3">
+                <div class="flex-1 border-t border-[var(--line)]"></div>
+                <span class="text-xs text-[var(--muted)]">{{ t('or') }}</span>
+                <div class="flex-1 border-t border-[var(--line)]"></div>
+              </div>
+              <div>
+                <label class="block text-xs mb-1 text-[var(--muted)]">
+                  {{ t('pasteCallbackURLFromAddressBar') }}
+                </label>
+                <div class="flex gap-2">
+                  <input v-model="oauthCallbackUrl" placeholder="http://localhost:.../callback?code=..."
+                         class="flex-1 font-mono field" />
+                  <button @click="submitCallbackUrl" :disabled="!oauthCallbackUrl"
+                          class="px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                          :class="props.theme === 'light' ? 'bg-gray-200 hover:bg-gray-300 text-gray-700' : 'bg-zinc-800 hover:bg-zinc-700 text-white'">
+                    {{ t('submit') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-else-if="oauthState.polling" class="flex items-center gap-3">
+            <div class="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin"></div>
+            <span class="text-sm text-[var(--muted)]">{{ t('waitingForAuthentication') }}</span>
+          </div>
+
+          <div v-if="oauthState?.error" class="bg-red-500/10 border border-red-500/20 rounded-lg p-3 mt-3">
+            <p class="text-red-400 text-sm">{{ oauthState.error }}</p>
+            <button @click="oauthState = null" class="text-red-400 hover:text-red-300 text-xs mt-1 underline">{{ t('tryAgain') }}</button>
+          </div>
+        </div>
+      </AppDialog>
+      <AppDialog v-if="editAccount" :title="t('editConnection')" @close="closeEditAccount">
+        <div class="space-y-4">
+          <!-- Name -->
+          <div>
+            <label class="block text-xs font-medium mb-1.5 text-[var(--muted)]">{{ t('name') }}</label>
+            <input v-model="editForm.label" :placeholder="t('accountName')"
+                   class="w-full field" />
+          </div>
+
+          <!-- Priority -->
+          <div>
+            <label class="block text-xs font-medium mb-1.5 text-[var(--muted)]">{{ t('priority') }}</label>
+            <input v-model.number="editForm.priority" type="number" min="0" max="99"
+                   class="w-full field" />
+            <p class="text-[11px] mt-1 text-[var(--muted)]">
+              {{ t('lowerNumberHigherPriorityAccountsWith') }}
+            </p>
+          </div>
+
+          <!-- Test Connection -->
+          <button @click.stop="testEditAccount"
+                  :disabled="testingAccount === editAccount.id"
+                  class="w-full border rounded-lg px-3 py-2 text-sm font-medium transition-colors"
+                  :class="testingAccount === editAccount.id
+                    ? 'opacity-50 cursor-wait'
+                    : props.theme === 'light'
+                      ? 'border-gray-200 text-gray-700 hover:bg-gray-50'
+                      : 'border-zinc-800 text-gray-300 hover:bg-zinc-800'">
+            {{ testingAccount === editAccount.id ? t('testingLabel') : t('testConnectionLabel') }}
+          </button>
+          <!-- Test result inside dialog -->
+          <div v-if="testResults[editAccount.id]" class="rounded-lg p-2.5 text-xs"
+               :class="testResults[editAccount.id].valid
+                 ? (props.theme === 'light' ? 'bg-green-50 text-green-700' : 'bg-green-500/10 text-green-400')
+                 : (props.theme === 'light' ? 'bg-red-50 text-red-600' : 'bg-red-500/10 text-red-400')">
+            <template v-if="testResults[editAccount.id].valid">
+              {{ t('connectedLabel') }}{{ testResults[editAccount.id].latency_ms }}ms)
+            </template>
+            <template v-else>
+              &#10007; {{ testResults[editAccount.id].error }}
+            </template>
+          </div>
+
+          <!-- Actions -->
+          <div class="flex items-center gap-3 pt-1">
+            <button @click="saveEditAccount"
+                    class="btn primary">
+              {{ t('save') }}
+            </button>
+            <button @click="closeEditAccount"
+                    class="text-sm" :class="props.theme === 'light' ? 'text-gray-500 hover:text-gray-700' : 'text-gray-400 hover:text-white'">
               {{ t('cancel') }}
             </button>
           </div>
-
-          <!-- Auth mode toggle (only for providers that support both) -->
-          <div v-if="supportsOAuth(addProviderType) && getCatalogInfo(addProviderType).auth?.includes('apikey')" class="flex gap-2 mb-4">
-            <button @click="addAuthMode = 'apikey'"
-                    :class="addAuthMode === 'apikey' ? 'bg-blue-600 text-white' : props.theme === 'light' ? 'bg-gray-100 text-gray-500 hover:text-gray-700' : 'bg-zinc-900 text-gray-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
-              API Key
-            </button>
-            <button @click="addAuthMode = 'oauth'"
-                    :class="addAuthMode === 'oauth' ? 'bg-blue-600 text-white' : props.theme === 'light' ? 'bg-gray-100 text-gray-500 hover:text-gray-700' : 'bg-zinc-900 text-gray-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
-              OAuth
-            </button>
-          </div>
-
-          <!-- API Key Form -->
-          <div v-if="addAuthMode === 'apikey'" class="space-y-3">
-            <div>
-              <label class="block text-xs mb-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">{{ t('label') }}</label>
-              <input v-model="addForm.label" :placeholder="t('eGProductionTest')"
-                     class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-                     :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-            </div>
-            <div>
-              <label class="block text-xs mb-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">API Key</label>
-              <input v-model="addForm.api_key" type="password" placeholder="sk-..."
-                     class="w-full border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-500"
-                     :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-            </div>
-            <div v-if="addProviderType === 'generic-openai'">
-              <label class="block text-xs mb-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">Base URL</label>
-              <input v-model="addForm.base_url" placeholder="https://api.example.com"
-                     class="w-full border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-500"
-                     :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-            </div>
-            <button @click="createApiKeyAccount"
-                    class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-              {{ t('createAccount') }}
-            </button>
-          </div>
-
-          <!-- OAuth Flow -->
-          <div v-if="addAuthMode === 'oauth'" class="space-y-3">
-            <div v-if="!oauthState" class="space-y-3">
-              <div>
-                <label class="block text-xs mb-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">{{ t('labelOptional') }}</label>
-                <input v-model="addForm.label" :placeholder="t('eGPersonalProduction')"
-                       class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-                       :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-              </div>
-              <p class="text-sm" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-                {{ t('clickToAuthenticateViaOAuthA') }}
-              </p>
-              <button @click="startOAuthFlow"
-                      class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-                {{ t('connectVia') }} {{ getCatalogInfo(addProviderType).label }}
-              </button>
-            </div>
-
-            <div v-else-if="oauthState.waiting" class="text-sm"
-                 :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-              {{ t('startingOAuthFlow') }}
-            </div>
-
-            <div v-else-if="oauthState.authUrl && !oauthState.polling">
-              <div class="border rounded-lg p-4 mb-4"
-                   :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200' : 'bg-zinc-950 border-zinc-800'">
-                <p class="text-sm mb-2" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-300'">{{ t('clickTheLinkToAuthenticate') }}</p>
-                <a :href="oauthState.authUrl" target="_blank" rel="noopener"
-                   class="text-blue-400 hover:text-blue-300 text-sm underline break-all">{{ t('openLoginPage') }}</a>
-                <button @click="copyToClipboard(oauthState.authUrl)"
-                        class="text-xs ml-3" :class="props.theme === 'light' ? 'text-gray-400 hover:text-gray-600' : 'text-gray-500 hover:text-gray-300'">
-                  {{ t('copyURLLabel') }}
-                </button>
-              </div>
-
-              <p class="text-xs mb-3" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('afterAuthenticatingChooseAnOption') }}</p>
-
-              <div class="space-y-3">
-                <button @click="waitForCallback"
-                        class="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-medium transition-colors">
-                  {{ t('waitForAutomaticCallback') }}
-                </button>
-                <div class="flex items-center gap-3">
-                  <div class="flex-1 border-t" :class="props.theme === 'light' ? 'border-gray-200' : 'border-zinc-800/50'"></div>
-                  <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('or') }}</span>
-                  <div class="flex-1 border-t" :class="props.theme === 'light' ? 'border-gray-200' : 'border-zinc-800/50'"></div>
-                </div>
-                <div>
-                  <label class="block text-xs mb-1" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">
-                    {{ t('pasteCallbackURLFromAddressBar') }}
-                  </label>
-                  <div class="flex gap-2">
-                    <input v-model="oauthCallbackUrl" placeholder="http://localhost:.../callback?code=..."
-                           class="flex-1 border rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:border-blue-500"
-                           :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-                    <button @click="submitCallbackUrl" :disabled="!oauthCallbackUrl"
-                            class="px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-                            :class="props.theme === 'light' ? 'bg-gray-200 hover:bg-gray-300 text-gray-700' : 'bg-zinc-800 hover:bg-zinc-700 text-white'">
-                      {{ t('submit') }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div v-else-if="oauthState.polling" class="flex items-center gap-3">
-              <div class="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin"></div>
-              <span class="text-sm" :class="props.theme === 'light' ? 'text-gray-500' : 'text-gray-400'">{{ t('waitingForAuthentication') }}</span>
-            </div>
-
-            <div v-if="oauthState?.error" class="bg-red-500/10 border border-red-500/20 rounded-lg p-3 mt-3">
-              <p class="text-red-400 text-sm">{{ oauthState.error }}</p>
-              <button @click="oauthState = null" class="text-red-400 hover:text-red-300 text-xs mt-1 underline">{{ t('tryAgain') }}</button>
-            </div>
-          </div>
         </div>
-      </div>
-      <!-- Edit Account Dialog -->
-      <div v-if="editAccount"
-           class="fixed inset-0 z-50 flex items-center justify-center p-4"
-           :class="props.theme === 'light' ? 'bg-black/30' : 'bg-black/60'"
-           @click.self="closeEditAccount">
-        <div class="w-full max-w-sm border rounded-xl p-5"
-             :class="props.theme === 'light' ? 'bg-white border-gray-200' : 'bg-zinc-900 border-zinc-800/50'">
-          <!-- Header -->
-          <div class="flex items-center justify-between mb-5">
-            <div class="flex items-center gap-2">
-              <div class="w-6 h-6 rounded flex items-center justify-center"
-                   :style="{ backgroundColor: getCatalogInfo(editAccount.provider_type).color + '20' }">
-                <span class="text-[10px] font-bold" :style="{ color: getCatalogInfo(editAccount.provider_type).color }">
-                  {{ getCatalogInfo(editAccount.provider_type).textIcon }}
-                </span>
-              </div>
-              <h3 class="text-sm font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">{{ t('editConnection') }}</h3>
-            </div>
-            <button @click="closeEditAccount"
-                    class="text-sm" :class="props.theme === 'light' ? 'text-gray-400 hover:text-gray-600' : 'text-gray-500 hover:text-white'">
-              &#10005;
-            </button>
-          </div>
-
-          <div class="space-y-4">
-            <!-- Name -->
-            <div>
-              <label class="block text-xs font-medium mb-1.5" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">{{ t('name') }}</label>
-              <input v-model="editForm.label" :placeholder="t('accountName')"
-                     class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-                     :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-            </div>
-
-            <!-- Priority -->
-            <div>
-              <label class="block text-xs font-medium mb-1.5" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">{{ t('priority') }}</label>
-              <input v-model.number="editForm.priority" type="number" min="0" max="99"
-                     class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-                     :class="props.theme === 'light' ? 'bg-gray-50 border-gray-200 text-gray-900' : 'bg-zinc-950 border-zinc-800 text-white'" />
-              <p class="text-[10px] mt-1" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">
-                {{ t('lowerNumberHigherPriorityAccountsWith') }}
-              </p>
-            </div>
-
-            <!-- Test Connection -->
-            <button @click.stop="testEditAccount"
-                    :disabled="testingAccount === editAccount.id"
-                    class="w-full border rounded-lg px-3 py-2 text-sm font-medium transition-colors"
-                    :class="testingAccount === editAccount.id
-                      ? 'opacity-50 cursor-wait'
-                      : props.theme === 'light'
-                        ? 'border-gray-200 text-gray-700 hover:bg-gray-50'
-                        : 'border-zinc-800 text-gray-300 hover:bg-zinc-800'">
-              {{ testingAccount === editAccount.id ? t('testingLabel') : t('testConnectionLabel') }}
-            </button>
-            <!-- Test result inside dialog -->
-            <div v-if="testResults[editAccount.id]" class="rounded-lg p-2.5 text-xs"
-                 :class="testResults[editAccount.id].valid
-                   ? (props.theme === 'light' ? 'bg-green-50 text-green-700' : 'bg-green-500/10 text-green-400')
-                   : (props.theme === 'light' ? 'bg-red-50 text-red-600' : 'bg-red-500/10 text-red-400')">
-              <template v-if="testResults[editAccount.id].valid">
-                {{ t('connectedLabel') }}{{ testResults[editAccount.id].latency_ms }}ms)
-              </template>
-              <template v-else>
-                &#10007; {{ testResults[editAccount.id].error }}
-              </template>
-            </div>
-
-            <!-- Actions -->
-            <div class="flex items-center gap-3 pt-1">
-              <button @click="saveEditAccount"
-                      class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
-                {{ t('save') }}
-              </button>
-              <button @click="closeEditAccount"
-                      class="text-sm" :class="props.theme === 'light' ? 'text-gray-500 hover:text-gray-700' : 'text-gray-400 hover:text-white'">
-                {{ t('cancel') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      </AppDialog>
     </template>
   </div>
 </template>

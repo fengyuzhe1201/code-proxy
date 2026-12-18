@@ -34,12 +34,11 @@ async function request(path, options = {}) {
 
 export const api = {
   // Stats
-  getStats: (period) => request('/api/stats' + (period ? `?period=${period}` : '')),
+  getStats: period => request('/api/stats?' + new URLSearchParams({ period, summary: 1 })),
 
   // API Keys
   keySummaries: () => request('/api/keys?summary=1'),
   readKey: id => request('/api/keys/' + encodeURIComponent(id)),
-  listKeys: () => request('/api/keys'),
   createKey: (name, settings) => request('/api/keys', { method: 'POST', body: JSON.stringify({ name, ...settings }) }),
   updateKey: (id, settings) => request(`/api/keys/${id}`, { method: 'PUT', body: JSON.stringify(settings) }),
   resetSession: id => request(`/api/keys/${id}/reset-session`, { method: 'POST' }),
@@ -59,7 +58,7 @@ export const api = {
   updateSettings: (data) => request('/api/settings', { method: 'PUT', body: JSON.stringify(data) }),
 
   // Logs
-  listLogs: (limit = 50, offset = 0) => request(`/api/logs?limit=${limit}&offset=${offset}`),
+  listLogs: params => request('/api/logs?' + new URLSearchParams(params)),
 
   clientStatus: () => request('/api/client/status'),
   clientAction: action => request('/api/client/' + action, { method: 'POST' }),
@@ -87,7 +86,6 @@ export const api = {
   getAccountUsage: (period) => request('/api/accounts/usage' + (period ? `?period=${period}` : '')),
 
   // OAuth
-  listOAuthProviders: () => request('/api/accounts/oauth/providers'),
   startOAuth: (providerType) => request('/api/accounts/oauth/start', { method: 'POST', body: JSON.stringify({ provider_type: providerType }) }),
   completeOAuth: (flowId, providerType, callbackUrl, label) => request('/api/accounts/oauth/callback', {
     method: 'POST',

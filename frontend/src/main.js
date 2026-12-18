@@ -6,6 +6,10 @@ import './style.css'
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(to, from, saved) {
+    if (saved) return saved
+    if (to.path !== from.path) return { top: 0 }
+  },
   routes: [
     { path: '/', component: () => import('./views/QuickStart.vue') },
     { path: '/usage', component: () => import('./views/Dashboard.vue') },

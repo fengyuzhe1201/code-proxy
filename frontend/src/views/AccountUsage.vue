@@ -1,356 +1,136 @@
 <script setup>
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api } from '../api.js'
+import { providerNames } from '../models.js'
 import { timeAgo, fmtNum, fmtCost } from '../i18n/format.js'
 import { serverMessage } from '../i18n/messages.js'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { api } from '../api.js'
-import MetricSelector from '../components/MetricSelector.vue'
-import PeriodSelector from '../components/PeriodSelector.vue'
-import BarChart from '../components/BarChart.vue'
+import { useUsage } from '../useUsage.js'
+import { usePolling } from '../usePolling.js'
 import PageHeader from '../components/PageHeader.vue'
-import { useI18n } from 'vue-i18n'
+import UsageControls from '../components/UsageControls.vue'
+import MetricSelector from '../components/MetricSelector.vue'
+import BarChart from '../components/BarChart.vue'
 
 const { t, locale } = useI18n()
-
-const props = defineProps({ theme: String })
-
-const accounts = ref([])
-const allAccounts = ref([])
-const loading = ref(true)
-const chartMetric = ref('requests')
-
-const period = ref('30d')
-const chartValueFmt = computed(() => chartMetric.value === 'cost' ? fmtCost : fmtNum)
-
-// Quota state
-const quotaData = ref({})
-const quotaLoading = ref({})
-const quotaAutoRefresh = ref(true)
-let quotaInterval = null
-
-// Provider catalog for icons/colors
-const providerInfo = {
-  'claude-cli': { label: 'Claude Code', icon: '/providers/claude.png', color: '#D97757', textIcon: 'CC' },
-  'anthropic-api': { label: 'Anthropic', icon: '/providers/anthropic.png', color: '#D97757', textIcon: 'AN' },
-  'codex-cli': { label: 'OpenAI Codex', icon: '/providers/codex.png', color: '#3B82F6', textIcon: 'CX' },
-  'openai-api': { label: 'OpenAI', icon: '/providers/openai.png', color: '#10A37F', textIcon: 'OA' },
-  'antigravity': { label: 'Antigravity', icon: '/providers/antigravity.png', color: '#F59E0B', textIcon: 'AG' },
-  'github-copilot': { label: 'GitHub Copilot', icon: '/providers/github.png', color: '#333333', textIcon: 'GH' },
-  'gemini-cli': { label: 'Gemini CLI', icon: '/providers/gemini-cli.png', color: '#4285F4', textIcon: 'GC' },
-  'gemini-api': { label: 'Gemini', icon: '/providers/gemini.png', color: '#4285F4', textIcon: 'GE' },
-}
-
-// Subscription providers that have quota bars
-const quotaProviderTypes = ['claude-cli', 'codex-cli', 'antigravity', 'github-copilot', 'anthropic-api', 'openai-api', 'gemini-cli', 'gemini-api']
-
-const quotaAccounts = computed(() => {
-  return allAccounts.value.filter(a =>
-    a.is_active && quotaProviderTypes.includes(a.provider_type) && a.auth_mode === 'oauth'
-  )
-})
-
-const imgErrors = ref({})
-function onImgError(key) {
-  imgErrors.value[key] = true
-}
-
-function getInfo(providerType) {
-  return providerInfo[providerType] || { label: providerType, icon: null, color: '#6B7280', textIcon: '?' }
-}
-
-const chartItems = computed(() => {
-  return accounts.value.map(a => {
-    const label = a.label || a.provider_type
-    if (chartMetric.value === 'tokens') {
-      return { label, value: (a.input_tokens || 0) + (a.output_tokens || 0), sub: `(${fmtNum(a.input_tokens)}in / ${fmtNum(a.output_tokens)}out)` }
-    }
-    if (chartMetric.value === 'cost') {
-      return { label, value: a.estimated_cost || 0 }
-    }
-    return { label, value: a.requests || 0, sub: fmtCost(a.estimated_cost) }
-  })
-})
-
-// Quota helpers
-function getQuotaColor(percentage) {
-  const light = props.theme === 'light'
-  if (percentage > 70) return { bar: 'bg-green-500', barBg: light ? 'bg-green-100' : 'bg-green-500/10', text: light ? 'text-green-700' : 'text-green-500', emoji: '🟢' }
-  if (percentage >= 30) return { bar: 'bg-yellow-500', barBg: light ? 'bg-yellow-100' : 'bg-yellow-500/10', text: light ? 'text-yellow-700' : 'text-yellow-500', emoji: '🟡' }
-  return { bar: 'bg-red-500', barBg: light ? 'bg-red-100' : 'bg-red-500/10', text: light ? 'text-red-700' : 'text-red-500', emoji: '🔴' }
-}
-
-function formatResetCountdown(resetAt) {
-  if (!resetAt) return ''
-  const now = new Date()
-  const reset = new Date(resetAt)
-  const diff = reset - now
-  if (diff <= 0) return t('now')
-  const days = Math.floor(diff / 86400000)
-  const hours = Math.floor((diff % 86400000) / 3600000)
-  const mins = Math.floor((diff % 3600000) / 60000)
-  if (days > 0) return `${days}d ${hours}h`
-  if (hours > 0) return `${hours}h ${mins}m`
-  return `${mins}m`
-}
-
-function formatResetDate(resetAt) {
-  if (!resetAt) return ''
-  const d = new Date(resetAt)
-  const now = new Date()
-  const isToday = d.toDateString() === now.toDateString()
-  const tomorrow = new Date(now.getTime() + 86400000)
-  const isTomorrow = d.toDateString() === tomorrow.toDateString()
-  const timeStr = d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', hour12: false })
-  if (isToday) return t('todayTime', { time: timeStr })
-  if (isTomorrow) return t('tomorrowTime', { time: timeStr })
-  return d.toLocaleDateString(locale.value, { month: 'short', day: 'numeric' }) + `, ${timeStr}`
-}
-
-async function fetchQuota(accountId) {
-  quotaLoading.value[accountId] = true
+const { data, loading, error, period, load, chartMetric, chartValueFmt, chartItems } = useUsage(api.getAccountUsage)
+const query = ref('')
+const auto = ref(true)
+const quotas = ref({})
+const accounts = computed(() => (data.value || []).map(a => ({
+  ...a, provider: providerNames[a.provider_type] || a.provider_type,
+  label: a.label || a.provider_type
+})))
+const visible = computed(() => accounts.value.filter(a =>
+  [a.label, a.provider, a.provider_type, a.account_id].some(field => field.toLowerCase().includes(query.value.trim().toLowerCase()))
+))
+const isSubscription = a => a.auth_mode === 'oauth' && a.provider_type !== 'generic-openai' && Object.hasOwn(providerNames, a.provider_type)
+const subscriptions = computed(() => accounts.value.filter(isSubscription))
+const cards = computed(() => visible.value.filter(isSubscription))
+const quotaBusy = ref({})
+async function refresh(id) {
+  if (quotaBusy.value[id]) return
+  quotaBusy.value[id] = true
   try {
-    const result = await api.getAccountQuota(accountId)
-    quotaData.value[accountId] = result
+    const result = await api.getAccountQuota(id)
+    quotas.value[id] = { ...result, at: new Date() }
   } catch (e) {
-    quotaData.value[accountId] = { error: serverMessage(e.message) || t('failedToFetchQuota') }
+    quotas.value[id] = { error: serverMessage(e.message) || t('failedToFetchQuota') }
+  } finally {
+    quotaBusy.value[id] = false
   }
-  quotaLoading.value[accountId] = false
 }
-
-async function fetchAllQuotas() {
-  const promises = quotaAccounts.value.map(a => fetchQuota(a.id))
-  await Promise.allSettled(promises)
-}
-
-async function refreshQuota(accountId) {
-  await fetchQuota(accountId)
-}
-
-async function load() {
-  loading.value = true
-  try {
-    const [usage, accts] = await Promise.all([
-      api.getAccountUsage(period.value),
-      api.listAccounts(),
-    ])
-    accounts.value = usage
-    allAccounts.value = accts
-  } catch (e) {
-    console.error(e)
-    accounts.value = []
-  }
-  loading.value = false
-
-  // Fetch quotas for subscription accounts
-  await fetchAllQuotas()
-}
-
-function startAutoRefresh() {
-  if (quotaInterval) clearInterval(quotaInterval)
-  quotaInterval = setInterval(() => {
-    if (quotaAutoRefresh.value && !document.hidden) {
-      fetchAllQuotas()
-    }
-  }, 60000)
-}
-
-onMounted(() => {
-  load()
-  startAutoRefresh()
+watch(subscriptions, list => {
+  for (const a of list) if (!quotas.value[a.account_id]) refresh(a.account_id)
 })
+usePolling(() => {
+  if (auto.value && !error.value) return Promise.all(cards.value.map(a => refresh(a.account_id)))
+}, 60000)
 
-onUnmounted(() => {
-  if (quotaInterval) clearInterval(quotaInterval)
-})
+function remaining(q) {
+  return Math.max(0, Math.min(100, q.percentage))
+}
+function resetDate(at) {
+  return new Date(at).toLocaleString(locale.value, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
+}
 </script>
 
 <template>
   <div>
-    <PageHeader :title="t('accountUsage')" :description="t('tokensEstimatedCostAndSubscriptionQuotas')">
-      <PeriodSelector v-model="period" @change="load" />
+    <PageHeader :title="t('accountUsage')" :description="t('activeUsageHint')">
+      <UsageControls v-model="period" :loading="loading" @load="load" />
     </PageHeader>
-
-    <div v-if="loading" class="text-gray-500">{{ t('loading') }}</div>
-
-    <div v-else class="space-y-6">
-      <!-- Subscription Quotas -->
-      <div v-if="quotaAccounts.length > 0">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="text-sm font-semibold uppercase tracking-wider"
-              :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('subscriptionLimits') }}</h3>
-          <div class="flex items-center gap-2">
-            <label class="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" v-model="quotaAutoRefresh" class="w-3 h-3 rounded" />
-              <span class="text-[10px]" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">{{ t('autoRefresh') }}</span>
-            </label>
+    <p v-if="loading" class="muted">{{ t('loading') }}</p>
+    <p v-else-if="error" role="alert" class="text-[var(--danger)]">{{ error }}</p>
+    <div v-else class="space-y-5 text-sm">
+      <div class="flex flex-wrap gap-3 items-center justify-between">
+        <input v-if="accounts.length" type="search" v-model="query" :aria-label="t('findProvider')" :placeholder="t('findProvider')" class="field w-full sm:w-80" />
+        <router-link to="/providers" class="text-[var(--accent)]">{{ t('providersLabel') }}</router-link>
+      </div>
+      <p v-if="!visible.length" class="dashboard-card muted text-center p-6">{{ t(accounts.length ? 'noMatch' : 'noAccountsFound') }}</p>
+      <template v-else>
+        <section class="dashboard-card p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h3 class="font-semibold">{{ t('usageByAccount') }} · {{ visible.length }}</h3>
+            <MetricSelector v-model="chartMetric" />
           </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          <div v-for="a in quotaAccounts" :key="'quota-' + a.id"
-               class="dashboard-card p-4">
-            <!-- Provider header -->
-            <div class="flex items-center justify-between mb-3">
-              <div class="flex items-center gap-2.5">
-                <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 overflow-hidden"
-                     :style="{ backgroundColor: getInfo(a.provider_type).color + '15' }">
-                  <img v-if="getInfo(a.provider_type).icon && !imgErrors[a.id]"
-                       :src="getInfo(a.provider_type).icon" :alt="getInfo(a.provider_type).label"
-                       class="w-5 h-5 object-contain rounded"
-                       @error="onImgError(a.id)" />
-                  <span v-else class="text-[10px] font-bold" :style="{ color: getInfo(a.provider_type).color }">
-                    {{ getInfo(a.provider_type).textIcon }}
-                  </span>
-                </div>
-                <div>
-                  <p class="text-sm font-semibold" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">
-                    {{ a.label || getInfo(a.provider_type).label }}
-                  </p>
-                  <span v-if="quotaData[a.id]?.plan"
-                        class="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-blue-500/10 text-blue-400">
-                    {{ quotaData[a.id].plan }}
-                  </span>
-                </div>
+          <BarChart v-if="visible.some(a => a.requests)" :items="chartItems(visible)" :value-formatter="chartValueFmt" />
+          <p v-else class="muted">{{ t('emptyPeriod') }}</p>
+          <article v-for="a in visible" :key="a.account_id" class="border-t border-[var(--line)] mt-4 pt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_2fr_auto] items-center">
+            <div class="break-all">
+              <strong>{{ a.label }}</strong>
+              <p class="muted">{{ a.provider }} · {{ a.account_id.slice(-6) }}</p>
+            </div>
+            <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+              <div><dt>{{ t('requests') }}</dt><dd>{{ fmtNum(a.requests) }}</dd></div>
+              <div><dt>{{ t('in') }} / {{ t('out') }}</dt><dd>{{ fmtNum(a.input_tokens) }} / {{ fmtNum(a.output_tokens) }}</dd></div>
+              <div><dt>{{ t('estimatedCost') }}</dt><dd>{{ fmtCost(a.estimated_cost) }}</dd></div>
+              <div><dt>{{ t('lastUsed') }}</dt><dd :title="a.last_used_at && new Date(a.last_used_at).toLocaleString(locale)">{{ timeAgo(a.last_used_at) }}</dd></div>
+            </dl>
+            <router-link class="text-[var(--accent)]" :to="{path:'/logs',query:{account:a.account_id,period}}">{{ t('viewLogs') }}</router-link>
+          </article>
+        </section>
+        <section v-if="cards.length">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-semibold">{{ t('subscriptionLimits') }}</h3>
+            <label class="muted flex items-center gap-2"><input type="checkbox" v-model="auto" />{{ t('autoRefresh') }} · 60 s</label>
+          </div>
+          <p class="muted mt-1 mb-3">{{ t('quotaHint') }}</p>
+          <div class="grid gap-4" :class="cards.length > 1 && (cards.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3')">
+            <article v-for="{account_id:id,label,provider} in cards" :key="id" class="dashboard-card p-4 space-y-3 break-words">
+              <div class="flex justify-between items-center gap-2">
+                <div class="min-w-0"><strong>{{ label }}</strong><p class="muted">{{ provider }} {{ quotas[id]?.plan }}</p></div>
+                <button class="btn shrink-0" :disabled="quotaBusy[id]" @click="refresh(id)">{{ t('refreshQuota') }}</button>
               </div>
-              <button @click="refreshQuota(a.id)"
-                      :disabled="quotaLoading[a.id]"
-                      class="p-1.5 rounded-lg transition-colors disabled:opacity-50"
-                      :class="props.theme === 'light' ? 'hover:bg-gray-100 text-gray-400' : 'hover:bg-zinc-900 text-gray-500'"
-                      :title="t('refreshQuota')">
-                <span :class="quotaLoading[a.id] ? 'animate-spin inline-block' : ''">&#8635;</span>
-              </button>
-            </div>
-
-            <!-- Loading state -->
-            <div v-if="quotaLoading[a.id] && !quotaData[a.id]" class="space-y-3">
-              <div class="h-3 rounded animate-pulse" :class="props.theme === 'light' ? 'bg-gray-100' : 'bg-zinc-900'"></div>
-              <div class="h-2 rounded animate-pulse" :class="props.theme === 'light' ? 'bg-gray-100' : 'bg-zinc-900'"></div>
-            </div>
-
-            <!-- Error state -->
-            <div v-else-if="quotaData[a.id]?.error" class="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-              <p class="text-xs text-red-400">{{ quotaData[a.id].error }}</p>
-            </div>
-
-            <!-- Info message (no quota data) -->
-            <div v-else-if="quotaData[a.id]?.message && (!quotaData[a.id]?.quotas || quotaData[a.id].quotas.length === 0)"
-                 class="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20">
-              <p class="text-xs text-blue-400">{{ quotaData[a.id].message }}</p>
-            </div>
-
-            <!-- Quota bars -->
-            <div v-else-if="quotaData[a.id]?.quotas?.length > 0" class="space-y-4">
-              <div v-for="(q, idx) in quotaData[a.id].quotas" :key="idx">
-                <!-- Label + percentage -->
-                <div class="flex items-center justify-between text-xs mb-1">
-                  <span class="font-semibold" :class="props.theme === 'light' ? 'text-gray-700' : 'text-gray-200'">
-                    {{ q.name }}
-                  </span>
-                  <div class="flex items-center gap-1">
-                    <span class="text-[10px]">{{ getQuotaColor(q.percentage).emoji }}</span>
-                    <span :class="getQuotaColor(q.percentage).text" class="font-medium">
-                      {{ Math.round(q.percentage) }}%
-                    </span>
+              <p v-if="quotas[id]?.error" role="alert" class="text-[var(--danger)]">{{ serverMessage(quotas[id].error) }}</p>
+              <template v-else-if="quotas[id]?.quotas?.length">
+                <div v-for="q in quotas[id].quotas" :key="q.name">
+                  <div class="flex justify-between gap-2">
+                    <span>{{ q.name }}</span>
+                    <strong :class="!q.unlimited && remaining(q) < 30 ? 'text-[var(--warning)]' : 'text-[var(--ok)]'">
+                      {{ q.unlimited ? t('quotaUnlimited') : t('quotaLeft', {count: Math.round(remaining(q))}) }}
+                    </strong>
                   </div>
+                  <div v-if="!q.unlimited" role="progressbar" :aria-label="q.name" :aria-valuenow="remaining(q)"
+                       class="h-2 my-2 overflow-hidden rounded-full bg-[var(--line)]">
+                    <div class="h-full rounded-full" :class="remaining(q) < 30 ? 'bg-[var(--warning)]' : 'bg-[var(--ok)]'"
+                         :style="{ width: remaining(q) + '%' }"></div>
+                  </div>
+                  <p class="muted" v-if="q.total && !q.unlimited">{{ t('quotaUsed') }} {{ fmtNum(q.used) }} / {{ fmtNum(q.total) }}</p>
+                  <p class="muted" v-if="q.reset_at && Number.isFinite(Date.parse(q.reset_at))">{{ t('quotaReset') }} · {{ resetDate(q.reset_at) }}</p>
                 </div>
-
-                <!-- Progress bar -->
-                <div v-if="!q.unlimited" class="h-2 rounded-full overflow-hidden" :class="getQuotaColor(q.percentage).barBg">
-                  <div class="h-full rounded-full transition-all duration-500"
-                       :class="getQuotaColor(q.percentage).bar"
-                       :style="{ width: Math.min(q.percentage, 100) + '%' }"></div>
-                </div>
-                <div v-else class="h-2 rounded-full overflow-hidden bg-blue-500/10">
-                  <div class="h-full rounded-full bg-blue-500 w-full"></div>
-                </div>
-
-                <!-- Usage details + reset -->
-                <div class="flex items-center justify-between text-[10px] mt-1"
-                     :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-500'">
-                  <span>{{ fmtNum(q.used) }} / {{ fmtNum(q.total) }}</span>
-                  <span v-if="q.reset_at && formatResetCountdown(q.reset_at)">
-                    {{ t('resetIn') }} {{ formatResetCountdown(q.reset_at) }}
-                  </span>
-                </div>
-                <div v-if="q.reset_at" class="text-[9px] mt-0.5"
-                     :class="props.theme === 'light' ? 'text-gray-300' : 'text-gray-600'">
-                  {{ formatResetDate(q.reset_at) }}
-                </div>
-              </div>
-            </div>
-
-            <!-- No data yet -->
-            <div v-else class="text-center py-4">
-              <span class="text-xs" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">{{ t('noQuotaData') }}</span>
-            </div>
+              </template>
+              <p v-else class="muted">{{ quotaBusy[id] ? t('loading') : serverMessage(quotas[id]?.message) || t('noQuotaData') }}</p>
+              <p class="muted" v-if="quotas[id]?.at">{{ t('checkedAt') }} {{ quotas[id].at.toLocaleTimeString(locale) }}</p>
+            </article>
           </div>
-        </div>
-      </div>
-
-      <!-- Chart -->
-      <div v-if="accounts.length" class="dashboard-card p-5">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-sm font-semibold uppercase tracking-wider"
-              :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('usageByAccount') }}</h3>
-          <MetricSelector v-model="chartMetric" />
-        </div>
-        <BarChart :items="chartItems" :theme="props.theme" :value-formatter="chartValueFmt" />
-      </div>
-
-      <!-- Table -->
-      <div
-        class="dashboard-card p-5"
-      >
-        <h3 class="text-sm font-semibold uppercase tracking-wider mb-3"
-            :class="props.theme === 'light' ? 'text-gray-700' : 'text-white'">{{ t('details') }}</h3>
-        <div class="grid grid-cols-[1fr_auto_auto_auto_auto_auto] gap-2 text-xs pb-2 border-b mb-2"
-             :class="props.theme === 'light' ? 'text-gray-400 border-gray-200' : 'text-gray-500 border-zinc-800/50'">
-          <span>{{ t('account') }}</span>
-          <span class="text-right">{{ t('provider') }}</span>
-          <span class="text-right">{{ t('requests') }}</span>
-          <span class="text-right">Tokens</span>
-          <span class="text-right">{{ t('cost') }}</span>
-          <span class="text-right">{{ t('lastUsed') }}</span>
-        </div>
-
-        <div v-if="accounts.length" class="space-y-2">
-          <div
-            v-for="a in accounts"
-            :key="a.account_id"
-            class="grid grid-cols-[1fr_auto_auto_auto_auto_auto] gap-2 py-2 text-xs items-center"
-            :class="props.theme === 'light' ? 'hover:bg-gray-50' : 'hover:bg-zinc-900/30'"
-          >
-            <div class="min-w-0">
-              <span class="block font-medium truncate" :class="props.theme === 'light' ? 'text-gray-900' : 'text-white'">
-                {{ a.label || t('account') }}
-              </span>
-              <span class="block text-[10px] font-mono text-gray-500" :class="props.theme === 'light' ? 'text-gray-400' : 'text-gray-600'">
-                {{ a.account_id }}
-              </span>
-            </div>
-            <span class="text-right" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
-              {{ a.provider_type }}
-            </span>
-            <span class="text-right" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
-              {{ fmtNum(a.requests) }}
-            </span>
-            <span class="text-right whitespace-nowrap">
-              <span class="text-blue-400">{{ fmtNum(a.input_tokens) }}</span>
-              <span :class="props.theme === 'light' ? 'text-gray-300' : 'text-gray-600'"> / </span>
-              <span class="text-green-400">{{ fmtNum(a.output_tokens) }}</span>
-            </span>
-            <span class="text-right" :class="props.theme === 'light' ? 'text-gray-600' : 'text-gray-400'">
-              {{ fmtCost(a.estimated_cost) }}
-            </span>
-            <span class="text-right text-gray-500">
-              {{ timeAgo(a.last_used_at) }}
-            </span>
-          </div>
-        </div>
-
-        <div v-else class="text-xs text-center py-6 text-gray-500">
-          {{ t('noAccountsFound') }}
-        </div>
-      </div>
+        </section>
+      </template>
     </div>
   </div>
 </template>
+
+<style scoped>
+dt{font-size:12px;color:var(--muted)}
+dd{overflow-wrap:anywhere}
+</style>

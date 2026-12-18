@@ -22,7 +22,7 @@ function select(value) {
 <template>
   <div class="flex flex-wrap gap-1 p-1 rounded-lg" role="group" :aria-label="t('usagePeriod')">
     <button v-for="p in periods" :key="p.value" :aria-pressed="period === p.value" @click="select(p.value)"
-      class="px-3 py-1.5 rounded-md text-xs font-medium transition-colors">{{ t(p.label) }}</button>
+      class="px-1.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors">{{ t(p.label) }}</button>
   </div>
 </template>
 

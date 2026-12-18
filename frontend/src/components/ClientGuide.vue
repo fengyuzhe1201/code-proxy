@@ -33,7 +33,7 @@ const python = computed(() => [
 </script>
 
 <template>
-  <section class="panel space-y-3">
+  <section class="dashboard-card space-y-3">
     <h3 class="font-semibold text-base">{{ t('clientSetup') }}</h3>
     <div class="flex flex-wrap gap-2" :aria-label="t('client')">
       <button v-for="item in clients" :key="item" :aria-pressed="tab === item" @click="tab = item">{{ item }}</button>
@@ -41,10 +41,10 @@ const python = computed(() => [
     <div v-if="isCodex" class="space-y-2">
       <div class="flex flex-wrap items-center gap-3">
         <span class="text-sm font-medium">{{ t('codexMode') }}</span>
-        <ModeSelect class="w-48" v-model="mode" />
+        <ModeSelect class="w-60 max-w-full" v-model="mode" />
       </div>
       <p>{{ t(session ? 'sessionHelp' : 'statelessHelp') }}</p>
-      <p>{{ t('keyDefault', { mode: keyMode === 'session' ? 'Session' : 'Stateless' }) }} <router-link to="/keys">{{ t('apiKeys') }}</router-link></p>
+      <p>{{ t('keyDefault', { mode: keyMode === 'session' ? t('modeSession') : t('modeStateless') }) }} <router-link to="/keys">{{ t('apiKeys') }}</router-link></p>
       <CopySnippet v-if="override" :text="`X-Code-Proxy-Mode: ${mode}`" />
     </div>
     <p v-if="tab === 'Claude Code' || tab === 'Codex CLI'">
