@@ -91,17 +91,22 @@ func (m *Manager) probeGateway(next http.Handler) http.Handler {
 	})
 }
 
-type checkRequest struct{ Mode, URL, Kind, Model, KeyID string }
+type checkRequest struct {
+	Mode, URL, Kind, Model, KeyID string
+	clientAddress                 string // Set by the fleet only, never decoded from JSON.
+}
 type checkResult struct {
-	Message string   `json:"message"`
-	Models  []string `json:"models,omitempty"`
+	FirstTextMS int64    `json:"first_text_ms,omitempty"`
+	Message     string   `json:"message"`
+	Models      []string `json:"models,omitempty"`
 }
 
 func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error) {
 	var result checkResult
 	m.mu.Lock()
-	base := m.url
-	ready := m.state == "online" && q.Mode == m.mode && q.URL == base
+	base, mode := m.url, m.mode
+	viaClient := q.Mode == "client"
+	ready := m.state == "online" && (q.Mode == m.mode || viaClient) && q.URL == base
 	m.mu.Unlock()
 	localTest := q.Mode == "local"
 	if localTest {
@@ -114,12 +119,22 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	} else if !ready || !validPublicURL(base) {
 		return result, errors.New("Reconnect the selected tunnel before testing.")
 	}
+	if viaClient {
+		// Only send a bound, single-use probe through the managed loopback client.
+		if q.KeyID == "" {
+			return result, errors.New("Choose an active API key.")
+		}
+		if q.clientAddress == "" {
+			return result, errors.New("Client unavailable.")
+		}
+		base = "http://" + q.clientAddress
+	}
 	p := probe{method: "GET", path: "/v1/models"}
 	stream := q.Kind == "sse"
 	switch q.Kind {
 	case "models":
 	case "chat", "sse":
-		if stream && q.Mode == Quick {
+		if stream && (q.Mode == Quick || viaClient && mode == Quick) {
 			return result, errors.New("Quick Tunnels do not support SSE.")
 		}
 		if strings.TrimSpace(q.Model) == "" || len(q.Model) > 256 {
@@ -163,6 +178,7 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	if p.method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	started := time.Now()
 	resp, err := m.sendProbe(req, 90*time.Second)
 	if err != nil {
 		return result, errors.New("Request failed. Check the API address and connection.")
@@ -177,7 +193,7 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	if resp.StatusCode != 200 {
 		return result, fmt.Errorf("HTTP %d · Check the provider and model.", resp.StatusCode)
 	}
-	result, err = readCheck(q.Kind, resp)
+	result, err = readCheck(q.Kind, resp, started)
 	if err == nil && q.Kind == "models" {
 		if localTest {
 			result.Message = fmt.Sprintf("Local API reached · %d models", len(result.Models))
@@ -188,7 +204,7 @@ func (m *Manager) check(ctx context.Context, q checkRequest) (checkResult, error
 	return result, err
 }
 
-func readCheck(kind string, resp *http.Response) (checkResult, error) {
+func readCheck(kind string, resp *http.Response, started time.Time) (checkResult, error) {
 	var result checkResult
 	body := io.LimitReader(resp.Body, 4<<20)
 	if kind == "models" {
@@ -236,6 +252,9 @@ func readCheck(kind string, resp *http.Response) (checkResult, error) {
 			break
 		}
 		if len(msg.Choices) > 0 {
+			if answer.Len() == 0 && msg.Choices[0].Delta.Content != "" {
+				result.FirstTextMS = max(1, time.Since(started).Milliseconds())
+			}
 			answer.WriteString(msg.Choices[0].Delta.Content)
 		}
 	}

@@ -206,6 +206,23 @@ func (f *Fleet) RegisterRoutes(mux *http.ServeMux) {
 		if action == "POST /api/tunnel/test" && req.Mode == "local" {
 			m = f.instances[Ngrok]
 		}
+		if action == "POST /api/tunnel/test" && req.Mode == "client" {
+			f.client.mu.Lock()
+			status := f.client.status()
+			req.clientAddress = f.client.addr
+			f.client.mu.Unlock()
+			if status["running"] == true && req.URL != "" && status["selected"] == req.URL+"/v1" {
+				for _, candidate := range f.instances {
+					candidate.mu.Lock()
+					match := candidate.url == req.URL && candidate.state == "online"
+					candidate.mu.Unlock()
+					if match {
+						m = candidate
+						break
+					}
+				}
+			}
+		}
 		if m == nil {
 			fail(400, "Select a tunnel mode.")
 			return

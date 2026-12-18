@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProbeBinding(t *testing.T) {
@@ -45,7 +46,10 @@ func TestCheckStream(t *testing.T) {
 		w := httptest.NewRecorder()
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.WriteString(body)
-		_, err := readCheck("sse", w.Result())
+		result, err := readCheck("sse", w.Result(), time.Now().Add(-time.Second))
+		if err == nil && result.FirstTextMS < 1000 {
+			t.Fatal("missing first text timing")
+		}
 		if (err == nil) != (body == stream+"data: [DONE]\n") {
 			t.Fatalf("unexpected result %v", err)
 		}
@@ -56,6 +60,8 @@ func TestCheckGuards(t *testing.T) {
 	for _, q := range []checkRequest{
 		{Mode: Quick, URL: m.url, Kind: "sse", Model: "test"},
 		{Mode: Quick, URL: "https://example.org", Kind: "models"},
+		{Mode: "client", URL: m.url, Kind: "models"},
+		{Mode: "client", URL: "https://other.example", KeyID: "chosen", Kind: "models"},
 		{Mode: Ngrok, URL: m.url, Kind: "models"},
 		{Mode: "local", URL: m.url, Kind: "models", KeyID: "test"},
 	} {
@@ -77,7 +83,7 @@ func TestCheckModels(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		w.WriteString(tc.body)
-		_, err := readCheck("models", w.Result())
+		_, err := readCheck("models", w.Result(), time.Now())
 		if (err == nil) != tc.valid {
 			t.Errorf("unexpected result for %s: %v", tc.body, err)
 		}
@@ -115,5 +121,30 @@ func TestLocalCheck(t *testing.T) {
 	ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.1")})
 	if _, err = m.check(ctx, q); err == nil {
 		t.Error("accepted non-loopback")
+	}
+}
+
+func TestManagedClientCheck(t *testing.T) {
+	m := &Manager{store: testKeyStore{new(memory)}, mode: Ngrok, state: "online", url: "https://demo.ngrok-free.dev"}
+	gateway := m.probeGateway(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-only" {
+			t.Error("missing resolved key")
+		}
+		w.Write([]byte(`{"data":[{"id":"example"}]}`))
+	}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), probePrefix) {
+			t.Error("expected one-use probe")
+		}
+		gateway.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	q := checkRequest{Mode: "client", URL: m.url, Kind: "models", KeyID: "chosen", clientAddress: srv.Listener.Addr().String()}
+	if result, err := m.check(context.Background(), q); err != nil || len(result.Models) != 1 {
+		t.Fatalf("client check: %v %v", result, err)
+	}
+	q.URL = "https://other.example"
+	if _, err := m.check(context.Background(), q); err == nil {
+		t.Error("accepted unrelated client route")
 	}
 }

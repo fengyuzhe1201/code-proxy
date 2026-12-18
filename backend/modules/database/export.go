@@ -109,14 +109,43 @@ func (db *DB) Import(data *ExportData, mode string) (*ImportResult, error) {
 		return nil, fmt.Errorf("unsupported export version: %d", data.Version)
 	}
 
-	result := &ImportResult{}
-
+	if mode != "merge" && mode != "replace" {
+		return nil, fmt.Errorf("invalid import mode")
+	}
+	if data.Settings == nil && mode == "replace" {
+		return nil, fmt.Errorf("missing backup settings")
+	}
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	if mode == "replace" {
-		db.conn.Exec(`DELETE FROM accounts`)
-		db.conn.Exec(`DELETE FROM api_keys`)
-		db.conn.Exec(`DELETE FROM settings`)
-		db.conn.Exec(`DELETE FROM combos`)
-		db.conn.Exec(`DELETE FROM request_logs`)
+		for _, table := range []string{"request_logs", "accounts", "api_keys", "settings", "combos"} {
+			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+				return nil, err
+			}
+		}
+	}
+	result := &ImportResult{}
+	insert := func(imported, skipped *int, query string, args ...any) error {
+		res, err := tx.Exec(query, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			if mode == "replace" {
+				return fmt.Errorf("duplicate or invalid backup record")
+			}
+			*skipped++
+		} else {
+			*imported++
+		}
+		return nil
 	}
 
 	// Import accounts
@@ -131,17 +160,11 @@ func (db *DB) Import(data *ExportData, mode string) (*ImportResult, error) {
 			expAt = *a.ExpiresAt
 		}
 
-		res, err := db.conn.Exec(
-			`INSERT OR IGNORE INTO accounts (id, provider_type, label, auth_mode, access_token, refresh_token, api_key, expires_at, metadata, is_active, priority, created_at, updated_at)
+		if err := insert(&result.AccountsImported, &result.AccountsSkipped, `INSERT OR IGNORE INTO accounts (id, provider_type, label, auth_mode, access_token, refresh_token, api_key, expires_at, metadata, is_active, priority, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.ID, a.ProviderType, a.Label, a.AuthMode, a.AccessToken, a.RefreshToken, a.APIKey, expAt, metadataJSON, a.IsActive, a.Priority, a.CreatedAt, a.UpdatedAt,
-		)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				result.AccountsImported++
-			} else {
-				result.AccountsSkipped++
-			}
+		); err != nil {
+			return nil, err
 		}
 	}
 
@@ -149,6 +172,9 @@ func (db *DB) Import(data *ExportData, mode string) (*ImportResult, error) {
 	for _, k := range data.ApiKeys {
 		k.Defaults()
 		if !k.Valid() {
+			if mode == "replace" {
+				return nil, fmt.Errorf("invalid key settings")
+			}
 			result.ApiKeysSkipped++
 			continue
 		}
@@ -156,66 +182,44 @@ func (db *DB) Import(data *ExportData, mode string) (*ImportResult, error) {
 		if hash == "" && k.KeyRaw != "" {
 			hash = hashKey(k.KeyRaw)
 		}
-		res, err := db.conn.Exec(
-			`INSERT OR IGNORE INTO api_keys (id, name, key_hash, key_raw, is_active, created_at,mode,idle_minutes) VALUES (?, ?, ?, ?, ?, ?,?,?)`,
+		if err := insert(&result.ApiKeysImported, &result.ApiKeysSkipped, `INSERT OR IGNORE INTO api_keys (id, name, key_hash, key_raw, is_active, created_at,mode,idle_minutes) VALUES (?, ?, ?, ?, ?, ?,?,?)`,
 			k.ID, k.Name, hash, k.KeyRaw, k.IsActive, k.CreatedAt, k.Mode, k.IdleMinutes,
-		)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				result.ApiKeysImported++
-			} else {
-				result.ApiKeysSkipped++
-			}
+		); err != nil {
+			return nil, err
 		}
 	}
 
 	// Import settings
 	for key, value := range data.Settings {
-		if mode == "merge" {
-			// Only set if not already present
-			existing := db.GetSetting(key)
-			if existing != "" {
-				result.SettingsSkipped++
-				continue
-			}
+		if err := insert(&result.SettingsImported, &result.SettingsSkipped, `INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)`, key, value); err != nil {
+			return nil, err
 		}
-		db.SetSetting(key, value)
-		result.SettingsImported++
 	}
 
 	// Import combos
 	for _, c := range data.Combos {
 		modelsJSON, _ := json.Marshal(c.Models)
-		res, err := db.conn.Exec(
-			`INSERT OR IGNORE INTO combos (id, name, models, created_at, updated_at)
+		if err := insert(&result.CombosImported, &result.CombosSkipped, `INSERT OR IGNORE INTO combos (id, name, models, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?)`,
 			c.ID, c.Name, string(modelsJSON), c.CreatedAt, c.UpdatedAt,
-		)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				result.CombosImported++
-			} else {
-				result.CombosSkipped++
-			}
+		); err != nil {
+			return nil, err
 		}
 	}
 
 	// Import logs
 	for _, l := range data.Logs {
-		res, err := db.conn.Exec(
-			`INSERT OR IGNORE INTO request_logs (id, api_key_id, provider, model, effort, account_id, input_tokens, output_tokens, estimated_cost, duration_ms, first_text_ms, acquire_ms, worker, created_at)
+		if err := insert(&result.LogsImported, &result.LogsSkipped, `INSERT OR IGNORE INTO request_logs (id, api_key_id, provider, model, effort, account_id, input_tokens, output_tokens, estimated_cost, duration_ms, first_text_ms, acquire_ms, worker, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			l.ID, l.ApiKeyID, l.Provider, l.Model, l.Effort, l.AccountID, l.InputTokens, l.OutputTokens, l.EstimatedCost, l.DurationMs, l.FirstTextMs, l.AcquireMs, l.Worker, l.CreatedAt,
-		)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				result.LogsImported++
-			} else {
-				result.LogsSkipped++
-			}
+		); err != nil {
+			return nil, err
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 

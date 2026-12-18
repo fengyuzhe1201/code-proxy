@@ -105,6 +105,10 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 	mux.HandleFunc("/api/stats", func(w http.ResponseWriter, r *http.Request) {
 		period := r.URL.Query().Get("period")
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("summary") == "1" {
+			json.NewEncoder(w).Encode(db.UsageSummary(period))
+			return
+		}
 		json.NewEncoder(w).Encode(db.GetStatsForPeriod(period))
 	})
 
@@ -162,7 +166,8 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 				return
 			}
 			// If password exists, validate current
-			if db.HasDashboardPassword() && !db.ValidateDashboardPassword(req.CurrentPassword) {
+			hadPassword := db.HasDashboardPassword()
+			if hadPassword && !db.ValidateDashboardPassword(req.CurrentPassword) {
 				writeError(w, "Current password is incorrect", http.StatusUnauthorized)
 				return
 			}
@@ -171,7 +176,11 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+			result := map[string]string{"status": "ok"}
+			if !hadPassword && req.NewPassword != "" {
+				result["token"] = db.CreateDashboardSession()
+			}
+			json.NewEncoder(w).Encode(result)
 		case "DELETE":
 			var req struct {
 				CurrentPassword string `json:"current_password"`
@@ -184,7 +193,10 @@ func registerDashboardRoutes(mux *http.ServeMux, db *database.DB, acctMgr *accou
 				writeError(w, "Current password is incorrect", http.StatusUnauthorized)
 				return
 			}
-			db.SetDashboardPassword("")
+			if err := db.SetDashboardPassword(""); err != nil {
+				writeError(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 		default:
@@ -300,18 +312,20 @@ func updateKey(w http.ResponseWriter, r *http.Request, db *database.DB, registry
 
 func listApiKeys(w http.ResponseWriter, db *database.DB, summary bool) {
 	w.Header().Set("Cache-Control", "no-store")
+	if summary {
+		keys, err := db.KeySummaries()
+		if err != nil {
+			writeError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(keys)
+		return
+	}
 	keys, err := db.ListApiKeys()
 	if err != nil {
 		writeError(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	if summary {
-		for i := range keys {
-			if keys[i].Key == "" {
-				keys[i].IsActive = false
-			}
-			keys[i].Key = ""
-		}
 	}
 	if keys == nil {
 		keys = []database.ApiKey{}
@@ -452,7 +466,14 @@ func listLogs(w http.ResponseWriter, r *http.Request, db *database.DB) {
 		limit = 200
 	}
 
-	logs, total, err := db.ListLogs(limit, offset)
+	offset = max(0, offset)
+	if limit < 1 {
+		limit = 50
+	}
+	q := r.URL.Query()
+	logs, total, err := db.ListLogs(limit, offset, database.LogFilter{
+		Period: q.Get("period"), Query: q.Get("q"), KeyID: q.Get("key"), AccountID: q.Get("account"), Slow: q.Get("slow") == "1",
+	})
 	if err != nil {
 		writeError(w, err.Error(), http.StatusInternalServerError)
 		return

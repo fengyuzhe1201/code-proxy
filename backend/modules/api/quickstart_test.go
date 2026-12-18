@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"code-proxy/modules/database"
@@ -27,9 +28,10 @@ func TestQuickStartKeys(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w
 	}
+	db.LogRequest(database.RequestLog{ApiKeyID: key.ID, Model: "example"})
 	w := get("/api/keys?summary=1")
-	var summaries []database.ApiKey
-	if json.Unmarshal(w.Body.Bytes(), &summaries) != nil || len(summaries) != 1 || summaries[0].Key != "" || summaries[0].ID != key.ID || !summaries[0].IsActive {
+	var summaries []database.KeySummary
+	if json.Unmarshal(w.Body.Bytes(), &summaries) != nil || len(summaries) != 1 || summaries[0].Requests != 1 || summaries[0].LastUsed == "" || summaries[0].Key != "" || summaries[0].ID != key.ID || !summaries[0].IsActive {
 		t.Fatal("expected a redacted key summary")
 	}
 	path := "/api/keys/" + key.ID
@@ -59,5 +61,21 @@ func TestEmptyAccountUsage(t *testing.T) {
 	var usage []map[string]any
 	if json.Unmarshal(w.Body.Bytes(), &usage) != nil || usage == nil || len(usage) != 0 {
 		t.Fatal("expected empty account array")
+	}
+}
+
+func TestFirstPasswordKeepsDashboardSession(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "dashboard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mux := http.NewServeMux()
+	registerDashboardRoutes(mux, db, nil, nil)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("PUT", "/api/auth/password", strings.NewReader(`{"new_password":"example"}`)))
+	var result map[string]string
+	if json.Unmarshal(w.Body.Bytes(), &result) != nil || !db.ValidateDashboardSession(result["token"]) {
+		t.Fatal("new session unavailable")
 	}
 }

@@ -69,6 +69,7 @@ func (db *DB) migrate() error {
 			duration_ms INTEGER DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_key_time ON request_logs(api_key_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_created ON request_logs(created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_provider ON request_logs(provider)`,
 	}
@@ -189,6 +190,33 @@ func (db *DB) CreateConfiguredKey(name string, settings KeySettings) (*ApiKey, e
 		IsActive:  true,
 		CreatedAt: time.Now(),
 	}, nil
+}
+
+type KeySummary struct {
+	ApiKey
+	Requests int    `json:"requests"`
+	LastUsed string `json:"last_used"`
+}
+
+// Never load raw credentials into the summary response.
+func (db *DB) KeySummaries() ([]KeySummary, error) {
+	rows, err := db.conn.Query(`SELECT k.id,k.name,k.is_active AND COALESCE(k.key_raw,'') <> '',k.created_at,k.mode,k.idle_minutes,
+ COUNT(l.api_key_id),COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ',MAX(l.created_at)),'')
+ FROM api_keys k LEFT JOIN request_logs l ON l.api_key_id=k.id
+ GROUP BY k.id ORDER BY k.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []KeySummary{}
+	for rows.Next() {
+		var k KeySummary
+		if err := rows.Scan(&k.ID, &k.Name, &k.IsActive, &k.CreatedAt, &k.Mode, &k.IdleMinutes, &k.Requests, &k.LastUsed); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
 }
 
 func (db *DB) ListApiKeys() ([]ApiKey, error) {
@@ -415,19 +443,54 @@ func (db *DB) LogRequest(l RequestLog) {
 	)
 }
 
-func (db *DB) ListLogs(limit, offset int) ([]RequestLog, int, error) {
-	var total int
-	db.conn.QueryRow(`SELECT COUNT(*) FROM request_logs`).Scan(&total)
+func periodCondition(period string) string {
+	cond := "1=1"
+	switch period {
+	case "24h":
+		cond = "l.created_at >= datetime('now', '-1 day')"
+	case "7d":
+		cond = "l.created_at >= datetime('now', '-7 days')"
+	case "30d":
+		cond = "l.created_at >= datetime('now', '-30 days')"
+	case "60d":
+		cond = "l.created_at >= datetime('now', '-60 days')"
+	}
 
+	return cond
+}
+
+type LogFilter struct {
+	Period, Query, KeyID, AccountID string
+	Slow                            bool
+}
+
+func (db *DB) ListLogs(limit, offset int, filter LogFilter) ([]RequestLog, int, error) {
+	from := " FROM request_logs l LEFT JOIN api_keys k ON l.api_key_id = k.id WHERE " + periodCondition(filter.Period)
+	var args []any
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		from += " AND (instr(lower(l.model),lower(?)) OR instr(lower(l.provider),lower(?)) OR instr(lower(COALESCE(k.name,'unknown')),lower(?)))"
+		args = append(args, q, q, q)
+	}
+	if filter.KeyID != "" {
+		from += " AND l.api_key_id = ?"
+		args = append(args, filter.KeyID)
+	}
+	if filter.AccountID != "" {
+		from += " AND l.account_id = ?"
+		args = append(args, filter.AccountID)
+	}
+	if filter.Slow {
+		from += " AND l.duration_ms >= 10000"
+	}
+	var total int
+	if err := db.conn.QueryRow("SELECT COUNT(*)"+from, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := db.conn.Query(`
 		SELECT l.id, l.api_key_id, COALESCE(k.name, 'unknown'), l.provider, l.model, l.effort,
 			   COALESCE(l.account_id, ''), l.input_tokens, l.output_tokens,
 			   COALESCE(l.estimated_cost, 0), l.duration_ms, l.first_text_ms, l.acquire_ms, l.worker, l.created_at
-		FROM request_logs l
-		LEFT JOIN api_keys k ON l.api_key_id = k.id
-		ORDER BY l.created_at DESC
-		LIMIT ? OFFSET ?
-	`, limit, offset)
+		`+from+` ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -442,38 +505,18 @@ func (db *DB) ListLogs(limit, offset int) ([]RequestLog, int, error) {
 		}
 		logs = append(logs, l)
 	}
-	return logs, total, nil
+	return logs, total, rows.Err()
 }
 
 func (db *DB) GetStats() map[string]any {
 	return db.GetStatsForPeriod("")
 }
 
-// GetStatsForPeriod returns stats filtered by period (24h, 7d, 30d, 60d, or empty for all time)
-func (db *DB) GetStatsForPeriod(period string) map[string]any {
+// UsageSummary excludes request rows, which the dashboard pages through /api/logs.
+func (db *DB) UsageSummary(period string) map[string]any {
 	stats := map[string]any{}
 
-	whereClause := ""
-	whereClauseAliased := "" // for queries with table alias "l"
-	switch period {
-	case "24h":
-		whereClause = "WHERE created_at >= datetime('now', '-1 day')"
-		whereClauseAliased = "WHERE l.created_at >= datetime('now', '-1 day')"
-	case "7d":
-		whereClause = "WHERE created_at >= datetime('now', '-7 days')"
-		whereClauseAliased = "WHERE l.created_at >= datetime('now', '-7 days')"
-	case "30d":
-		whereClause = "WHERE created_at >= datetime('now', '-30 days')"
-		whereClauseAliased = "WHERE l.created_at >= datetime('now', '-30 days')"
-	case "60d":
-		whereClause = "WHERE created_at >= datetime('now', '-60 days')"
-		whereClauseAliased = "WHERE l.created_at >= datetime('now', '-60 days')"
-	}
-
-	// Total requests
-	var totalRequests int
-	db.conn.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM request_logs %s`, whereClause)).Scan(&totalRequests)
-	stats["total_requests"] = totalRequests
+	whereClause := "WHERE " + periodCondition(period)
 
 	// Today requests
 	var todayRequests int
@@ -489,61 +532,39 @@ func (db *DB) GetStatsForPeriod(period string) map[string]any {
 	db.conn.QueryRow(`SELECT COUNT(*) FROM providers WHERE is_active = 1`).Scan(&totalProviders)
 	stats["active_providers"] = totalProviders
 
-	// Token totals (period-filtered)
+	// Derive period totals from the same rows as the chart.
+	var totalRequests int
 	var totalInputTokens, totalOutputTokens int64
-	db.conn.QueryRow(fmt.Sprintf(`SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM request_logs %s`, whereClause)).
-		Scan(&totalInputTokens, &totalOutputTokens)
-	stats["total_input_tokens"] = totalInputTokens
-	stats["total_output_tokens"] = totalOutputTokens
-
-	// Estimated cost (period-filtered)
 	var estCost float64
-	costRows, _ := db.conn.Query(fmt.Sprintf(`
-		SELECT model, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost),0)
-		FROM request_logs %s GROUP BY model
-	`, whereClause))
-	if costRows != nil {
-		defer costRows.Close()
-		for costRows.Next() {
-			var m string
-			var inTok, outTok int64
-			var loggedCost float64
-			costRows.Scan(&m, &inTok, &outTok, &loggedCost)
-			if loggedCost > 0 {
-				estCost += loggedCost
-			} else {
-				// Fallback calculation from tokens
-				inRate, outRate := ModelCostRates(m)
-				estCost += float64(inTok)/1_000_000*inRate + float64(outTok)/1_000_000*outRate
-			}
-		}
-	}
-	stats["estimated_cost"] = estCost
-
-	// Top models (period-filtered)
-	modelQuery := fmt.Sprintf(`
-		SELECT model, COUNT(*) as cnt, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)
-		FROM request_logs %s
-		GROUP BY model ORDER BY cnt DESC LIMIT 10
-	`, whereClause)
-	rows, _ := db.conn.Query(modelQuery)
-	if rows != nil {
+	topModels := []map[string]any{}
+	rows, err := db.conn.Query(`SELECT COALESCE(model,''), COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost),0)
+ FROM request_logs l ` + whereClause + ` GROUP BY model ORDER BY COUNT(*) DESC, model`)
+	if err == nil {
 		defer rows.Close()
-		topModels := []map[string]any{}
 		for rows.Next() {
 			var model string
 			var count int
 			var inTok, outTok int64
-			rows.Scan(&model, &count, &inTok, &outTok)
-			topModels = append(topModels, map[string]any{
-				"model":         model,
-				"count":         count,
-				"input_tokens":  inTok,
-				"output_tokens": outTok,
-			})
+			var cost float64
+			if rows.Scan(&model, &count, &inTok, &outTok, &cost) != nil {
+				continue
+			}
+			if cost <= 0 {
+				inRate, outRate := ModelCostRates(model)
+				cost = (float64(inTok)*inRate + float64(outTok)*outRate) / 1_000_000
+			}
+			totalRequests += count
+			totalInputTokens += inTok
+			totalOutputTokens += outTok
+			estCost += cost
+			topModels = append(topModels, map[string]any{"model": model, "count": count, "input_tokens": inTok, "output_tokens": outTok, "cost": cost})
 		}
-		stats["top_models"] = topModels
 	}
+	stats["total_requests"] = totalRequests
+	stats["total_input_tokens"] = totalInputTokens
+	stats["total_output_tokens"] = totalOutputTokens
+	stats["estimated_cost"] = estCost
+	stats["top_models"] = topModels
 
 	// Per API key breakdown (period-filtered)
 	keyQuery := fmt.Sprintf(`
@@ -555,7 +576,7 @@ func (db *DB) GetStatsForPeriod(period string) map[string]any {
 		%s
 		GROUP BY l.api_key_id
 		ORDER BY COUNT(*) DESC
-	`, whereClauseAliased)
+	`, whereClause)
 	keyRows, _ := db.conn.Query(keyQuery)
 	if keyRows != nil {
 		defer keyRows.Close()
@@ -590,7 +611,7 @@ func (db *DB) GetStatsForPeriod(period string) map[string]any {
 		%s
 		GROUP BY l.api_key_id, l.model
 		ORDER BY l.api_key_id, COUNT(*) DESC
-	`, whereClauseAliased)
+	`, whereClause)
 	kmRows, _ := db.conn.Query(keyModelQuery)
 	if kmRows != nil {
 		defer kmRows.Close()
@@ -614,14 +635,20 @@ func (db *DB) GetStatsForPeriod(period string) map[string]any {
 		stats["per_key_models"] = keyModels
 	}
 
-	// Recent requests (always last 20)
+	return stats
+}
+
+// GetStatsForPeriod retains the original response for older clients.
+func (db *DB) GetStatsForPeriod(period string) map[string]any {
+	stats := db.UsageSummary(period)
+	whereClause := "WHERE " + periodCondition(period)
 	recentRows, _ := db.conn.Query(`
 		SELECT l.model, l.input_tokens, l.output_tokens, COALESCE(l.estimated_cost, 0),
 			   l.duration_ms, l.created_at, COALESCE(k.name, ''), COALESCE(k.key_raw, ''),
 			   l.provider, COALESCE(l.effort, '')
 		FROM request_logs l
 		LEFT JOIN api_keys k ON l.api_key_id = k.id
-		ORDER BY l.created_at DESC LIMIT 20
+		` + whereClause + ` ORDER BY l.created_at DESC, l.id DESC LIMIT 20
 	`)
 	if recentRows != nil {
 		defer recentRows.Close()
@@ -656,18 +683,7 @@ func (db *DB) GetStatsForPeriod(period string) map[string]any {
 // period accepts: 24h, 7d, 30d, 60d (or empty for all time).
 func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 	// Build a safe period condition for request_logs filtering.
-	cond := "1=1"
-	switch period {
-	case "24h":
-		cond = "l.created_at >= datetime('now', '-1 day')"
-	case "7d":
-		cond = "l.created_at >= datetime('now', '-7 days')"
-	case "30d":
-		cond = "l.created_at >= datetime('now', '-30 days')"
-	case "60d":
-		cond = "l.created_at >= datetime('now', '-60 days')"
-	}
-
+	cond := periodCondition(period)
 	rows, err := db.conn.Query(fmt.Sprintf(`
 		SELECT
 			a.id,
@@ -678,7 +694,7 @@ func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 			COALESCE(SUM(l.input_tokens), 0) as input_tokens,
 			COALESCE(SUM(l.output_tokens), 0) as output_tokens,
 			COALESCE(SUM(l.estimated_cost), 0) as estimated_cost,
-			MAX(l.created_at) as last_used_at
+			COALESCE(strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', MAX(l.created_at)), '') as last_used_at
 		FROM accounts a
 		LEFT JOIN request_logs l
 		  ON l.account_id = a.id AND %s
@@ -697,13 +713,9 @@ func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 		var requests int
 		var inTok, outTok int64
 		var cost float64
-		var lastUsed *time.Time
+		var lastUsed string
 		if err := rows.Scan(&accountID, &providerType, &label, &authMode, &requests, &inTok, &outTok, &cost, &lastUsed); err != nil {
 			continue
-		}
-		var lastUsedISO string
-		if lastUsed != nil {
-			lastUsedISO = lastUsed.UTC().Format(time.RFC3339)
 		}
 		res = append(res, map[string]any{
 			"account_id":     accountID,
@@ -714,74 +726,7 @@ func (db *DB) GetAccountUsageForPeriod(period string) []map[string]any {
 			"input_tokens":   inTok,
 			"output_tokens":  outTok,
 			"estimated_cost": cost,
-			"last_used_at":   lastUsedISO,
-		})
-	}
-	return res
-}
-
-// GetAccountRecentRequests returns most recent request logs for an account.
-func (db *DB) GetAccountRecentRequests(accountID string, limit int, period string) []map[string]any {
-	if limit <= 0 {
-		limit = 20
-	}
-
-	cond := "1=1"
-	switch period {
-	case "24h":
-		cond = "l.created_at >= datetime('now', '-1 day')"
-	case "7d":
-		cond = "l.created_at >= datetime('now', '-7 days')"
-	case "30d":
-		cond = "l.created_at >= datetime('now', '-30 days')"
-	case "60d":
-		cond = "l.created_at >= datetime('now', '-60 days')"
-	}
-
-	rows, err := db.conn.Query(fmt.Sprintf(`
-		SELECT
-			l.model,
-			l.input_tokens,
-			l.output_tokens,
-			COALESCE(l.estimated_cost, 0) as estimated_cost,
-			l.duration_ms,
-			l.created_at,
-			COALESCE(k.name, '') as key_name,
-			COALESCE(k.key_raw, '') as key_raw,
-			l.provider,
-			COALESCE(l.effort, '') as effort
-		FROM request_logs l
-		LEFT JOIN api_keys k ON l.api_key_id = k.id
-		WHERE l.account_id = ? AND %s
-		ORDER BY l.created_at DESC
-		LIMIT ?
-	`, cond), accountID, limit)
-	if err != nil {
-		return []map[string]any{}
-	}
-	defer rows.Close()
-
-	var res []map[string]any
-	for rows.Next() {
-		var model, keyName, keyRaw, provider, effort string
-		var inTok, outTok int
-		var cost float64
-		var dur int64
-		var t time.Time
-		if err := rows.Scan(&model, &inTok, &outTok, &cost, &dur, &t, &keyName, &keyRaw, &provider, &effort); err != nil {
-			continue
-		}
-		res = append(res, map[string]any{
-			"model":          model,
-			"input_tokens":   inTok,
-			"output_tokens":  outTok,
-			"estimated_cost": cost,
-			"duration_ms":    dur,
-			"created_at":     t.Format(time.RFC3339),
-			"key_name":       keyName,
-			"key_masked":     maskKey(keyRaw),
-			"provider":       provider,
-			"effort":         effort,
+			"last_used_at":   lastUsed,
 		})
 	}
 	return res
